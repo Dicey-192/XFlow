@@ -1,0 +1,6 @@
+{
+  "name": "xflow",
+  "description": "Matte black mobile-first time-blocking and earnings tracker with interactive weekly hours, project rates, and monthly revenue charts.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
