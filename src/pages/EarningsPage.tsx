@@ -1,9 +1,8 @@
 import React, { useState } from 'react';
-import { ArrowRight, Check, Pencil, Settings } from 'lucide-react';
+import { Check, Pencil } from 'lucide-react';
 import { EarningsSplineChart } from '../components/charts/EarningsSplineChart';
 import { useXFlow } from '../context/XFlowContext';
 import { useXFlowMetrics } from '../hooks/useXFlowMetrics';
-import { SettingsSectionId } from './SettingsPage';
 import {
   convertFromGbp,
   convertToGbp,
@@ -12,11 +11,7 @@ import {
   getMonthLabel,
 } from '../utils/formatters';
 
-interface EarningsPageProps {
-  onOpenSettings: (section?: SettingsSectionId) => void;
-}
-
-export const EarningsPage: React.FC<EarningsPageProps> = ({ onOpenSettings }) => {
+export const EarningsPage: React.FC = () => {
   const { monthlyGoal, settings, setMonthlyGoal } = useXFlow();
   const metrics = useXFlowMetrics();
   const currency = settings.rates.currency;
@@ -39,18 +34,20 @@ export const EarningsPage: React.FC<EarningsPageProps> = ({ onOpenSettings }) =>
 
   return (
     <div className="space-y-6">
-      {/* Monthly Earnings vs. Goal */}
+      {/* Monthly Earned vs. Goal */}
       <section className="glass-panel rounded-3xl p-5 sm:p-7">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div>
-            <p className="text-sm font-medium text-[#A1A1AA]">{getMonthLabel()}</p>
+            <p className="text-sm font-medium text-[#A1A1AA]">{getMonthLabel()} · Earned</p>
             <h1 className="mt-1 font-mono text-4xl sm:text-5xl font-semibold tracking-tight text-white tabular-nums">
               {formatCurrency(metrics.monthEarned, currency)}
             </h1>
             <p className="mt-2 text-sm text-[#A1A1AA] tabular-nums">
-              <span>{formatCurrency(metrics.monthProjected, currency)} scheduled</span>
+              <span>{formatCurrency(metrics.monthExpected, currency)} expected</span>
               <span className="mx-2 text-[#71717A]">·</span>
-              <span>{formatHours(metrics.monthHours)} worked</span>
+              <span>{formatHours(metrics.monthCompletedHours)} earned</span>
+              <span className="mx-2 text-[#71717A]">·</span>
+              <span>{formatHours(metrics.monthHours)} scheduled</span>
             </p>
           </div>
 
@@ -101,7 +98,7 @@ export const EarningsPage: React.FC<EarningsPageProps> = ({ onOpenSettings }) =>
         {/* Progress Bar */}
         <div className="mt-6">
           <div className="flex items-center justify-between text-sm text-[#A1A1AA] tabular-nums">
-            <span>{monthlyGoal > 0 ? 'Monthly Goal' : 'No monthly goal set'}</span>
+            <span>{monthlyGoal > 0 ? 'Monthly Earned Goal' : 'No monthly goal set'}</span>
             <span className="font-mono font-medium text-white">
               {monthlyGoal > 0 ? `${metrics.goalPct}%` : '—'}
             </span>
@@ -119,7 +116,7 @@ export const EarningsPage: React.FC<EarningsPageProps> = ({ onOpenSettings }) =>
       <EarningsSplineChart
         weeklyPoints={metrics.weeklySpline}
         monthlyPoints={metrics.monthlySpline}
-        title="Earnings Trend"
+        title="Earned Trend"
       />
 
       {/* Weekly History */}
@@ -144,15 +141,22 @@ export const EarningsPage: React.FC<EarningsPageProps> = ({ onOpenSettings }) =>
                     {row.rangeLabel}
                     <span className="mx-1.5 text-[#71717A]">·</span>
                     {row.completedBlocks}/{row.totalBlocks} done
+                    {row.expected > 0 && (
+                      <>
+                        <span className="mx-1.5 text-[#71717A]">·</span>
+                        <span>{formatCurrency(row.expected, currency)} expected</span>
+                      </>
+                    )}
                   </p>
                 </div>
 
                 <div className="text-right tabular-nums">
                   <p className="font-mono text-base font-semibold text-white">
-                    {formatCurrency(row.earnings, currency)}
+                    {formatCurrency(row.earned, currency)}{' '}
+                    <span className="font-sans text-xs font-normal text-[#A1A1AA]">Earned</span>
                   </p>
                   <p className="mt-0.5 font-mono text-sm text-[#A1A1AA]">
-                    {formatHours(row.hours)}
+                    {formatHours(row.completedHours)} / {formatHours(row.hours)}
                   </p>
                 </div>
               </div>
@@ -160,26 +164,6 @@ export const EarningsPage: React.FC<EarningsPageProps> = ({ onOpenSettings }) =>
           </div>
         )}
       </section>
-
-      {/* Settings Link */}
-      <button
-        type="button"
-        onClick={() => onOpenSettings('rates')}
-        className="glass-panel group flex w-full items-center justify-between rounded-3xl p-5 sm:p-6 text-left transition-all duration-200 hover:border-white/25 hover:bg-white/[0.06] active:scale-[0.985]"
-      >
-        <div className="flex items-center gap-3.5">
-          <div className="flex h-11 w-11 items-center justify-center rounded-2xl border border-white/15 bg-white/[0.05] text-white">
-            <Settings className="h-5 w-5" />
-          </div>
-          <div>
-            <p className="text-base font-semibold text-white">Settings</p>
-            <p className="mt-0.5 text-sm text-[#A1A1AA]">
-              Rates, {currency} currency, projects &amp; preferences
-            </p>
-          </div>
-        </div>
-        <ArrowRight className="h-5 w-5 text-[#A1A1AA] transition-transform duration-150 group-hover:translate-x-1 group-hover:text-white" />
-      </button>
     </div>
   );
 };

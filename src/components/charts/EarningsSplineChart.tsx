@@ -12,6 +12,7 @@ interface EarningsSplineChartProps {
 interface ChartCoord {
   x: number;
   y: number;
+  totalY: number;
   point: SplinePoint;
 }
 
@@ -19,17 +20,17 @@ interface ChartCoord {
  * Fritsch–Carlson monotone cubic spline interpolation:
  * guarantees ultra-smooth curves with zero overshoot or artificial dips.
  */
-function buildMonotoneSplinePath(coords: ChartCoord[]): string {
-  const n = coords.length;
+function buildMonotoneSplinePath(pts: Array<{ x: number; y: number }>): string {
+  const n = pts.length;
   if (n === 0) return '';
-  if (n === 1) return `M ${coords[0].x.toFixed(2)} ${coords[0].y.toFixed(2)}`;
+  if (n === 1) return `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
   if (n === 2) {
-    const midX = (coords[0].x + coords[1].x) / 2;
-    return `M ${coords[0].x.toFixed(2)} ${coords[0].y.toFixed(2)} C ${midX.toFixed(
+    const midX = (pts[0].x + pts[1].x) / 2;
+    return `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)} C ${midX.toFixed(
       2
-    )} ${coords[0].y.toFixed(2)}, ${midX.toFixed(2)} ${coords[1].y.toFixed(
+    )} ${pts[0].y.toFixed(2)}, ${midX.toFixed(2)} ${pts[1].y.toFixed(
       2
-    )}, ${coords[1].x.toFixed(2)} ${coords[1].y.toFixed(2)}`;
+    )}, ${pts[1].x.toFixed(2)} ${pts[1].y.toFixed(2)}`;
   }
 
   const dx: number[] = [];
@@ -37,8 +38,8 @@ function buildMonotoneSplinePath(coords: ChartCoord[]): string {
   const slopes: number[] = [];
 
   for (let i = 0; i < n - 1; i++) {
-    const deltaX = coords[i + 1].x - coords[i].x || 1;
-    const deltaY = coords[i + 1].y - coords[i].y;
+    const deltaX = pts[i + 1].x - pts[i].x || 1;
+    const deltaY = pts[i + 1].y - pts[i].y;
     dx.push(deltaX);
     dy.push(deltaY);
     slopes.push(deltaY / deltaX);
@@ -59,10 +60,10 @@ function buildMonotoneSplinePath(coords: ChartCoord[]): string {
     }
   }
 
-  let path = `M ${coords[0].x.toFixed(2)} ${coords[0].y.toFixed(2)}`;
+  let path = `M ${pts[0].x.toFixed(2)} ${pts[0].y.toFixed(2)}`;
   for (let i = 0; i < n - 1; i++) {
-    const p1 = coords[i];
-    const p2 = coords[i + 1];
+    const p1 = pts[i];
+    const p2 = pts[i + 1];
     const step = dx[i] / 3;
     const cp1x = p1.x + step;
     const cp1y = p1.y + tangents[i] * step;
@@ -100,19 +101,33 @@ export const EarningsSplineChart: React.FC<EarningsSplineChartProps> = ({
   const innerH = height - padTop - padBottom;
   const baselineY = padTop + innerH;
 
-  const { coords, linePath, areaPath, totalValue, totalHours, maxVal } = useMemo(() => {
+  const {
+    coords,
+    earnedLinePath,
+    expectedLinePath,
+    areaPath,
+    totalEarned,
+    totalExpected,
+    totalHours,
+    maxVal,
+  } = useMemo(() => {
     if (points.length === 0) {
       return {
         coords: [] as ChartCoord[],
-        linePath: '',
+        earnedLinePath: '',
+        expectedLinePath: '',
         areaPath: '',
-        totalValue: 0,
+        totalEarned: 0,
+        totalExpected: 0,
         totalHours: 0,
         maxVal: 100,
       };
     }
 
-    const peak = Math.max(...points.map((p) => p.value), 100);
+    const peak = Math.max(
+      ...points.map((p) => Math.max(p.value, p.totalValue)),
+      100
+    );
     const roundedMax = Math.ceil(peak / 100) * 100;
 
     const mapped: ChartCoord[] = points.map((pt, idx) => {
@@ -121,23 +136,30 @@ export const EarningsSplineChart: React.FC<EarningsSplineChartProps> = ({
           ? padLeft + innerW / 2
           : padLeft + (idx / (points.length - 1)) * innerW;
       const y = padTop + innerH - (pt.value / roundedMax) * innerH;
-      return { x, y, point: pt };
+      const totalY = padTop + innerH - (pt.totalValue / roundedMax) * innerH;
+      return { x, y, totalY, point: pt };
     });
 
-    const line = buildMonotoneSplinePath(mapped);
+    const earnedLine = buildMonotoneSplinePath(mapped.map((m) => ({ x: m.x, y: m.y })));
+    const expectedLine = buildMonotoneSplinePath(mapped.map((m) => ({ x: m.x, y: m.totalY })));
     const first = mapped[0];
     const last = mapped[mapped.length - 1];
     const area =
       mapped.length > 0
-        ? `${line} L ${last.x.toFixed(2)} ${baselineY.toFixed(2)} L ${first.x.toFixed(
+        ? `${earnedLine} L ${last.x.toFixed(2)} ${baselineY.toFixed(2)} L ${first.x.toFixed(
             2
           )} ${baselineY.toFixed(2)} Z`
         : '';
 
-    const sumVal =
+    const sumEarned =
       range === 'week'
         ? points.reduce((s, p) => s + p.value, 0)
         : points[points.length - 1]?.value ?? 0;
+
+    const sumExpected =
+      range === 'week'
+        ? points.reduce((s, p) => s + p.expectedValue, 0)
+        : points[points.length - 1]?.expectedValue ?? 0;
 
     const sumHrs =
       range === 'week'
@@ -146,9 +168,11 @@ export const EarningsSplineChart: React.FC<EarningsSplineChartProps> = ({
 
     return {
       coords: mapped,
-      linePath: line,
+      earnedLinePath: earnedLine,
+      expectedLinePath: expectedLine,
       areaPath: area,
-      totalValue: sumVal,
+      totalEarned: sumEarned,
+      totalExpected: sumExpected,
       totalHours: sumHrs,
       maxVal: roundedMax,
     };
@@ -177,7 +201,7 @@ export const EarningsSplineChart: React.FC<EarningsSplineChartProps> = ({
   );
 
   const hasData = useMemo(
-    () => points.some((p) => p.value > 0 || p.hours > 0),
+    () => points.some((p) => p.value > 0 || p.expectedValue > 0 || p.hours > 0),
     [points]
   );
 
@@ -196,7 +220,7 @@ export const EarningsSplineChart: React.FC<EarningsSplineChartProps> = ({
   }, [coords]);
 
   const tooltipLeftPct = focusedCoord
-    ? Math.max(14, Math.min(86, (focusedCoord.x / width) * 100))
+    ? Math.max(16, Math.min(84, (focusedCoord.x / width) * 100))
     : 50;
 
   return (
@@ -207,19 +231,43 @@ export const EarningsSplineChart: React.FC<EarningsSplineChartProps> = ({
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <p className="text-sm font-medium text-[#A1A1AA]">
-            {title ?? (range === 'week' ? 'This Week Earnings' : 'This Month Earnings')}
+            {title ?? (range === 'week' ? 'This Week Earned' : 'This Month Earned')}
           </p>
           <div className="mt-1.5 flex flex-wrap items-baseline gap-3">
             <span className="font-mono text-3xl sm:text-4xl font-semibold tracking-tight text-white tabular-nums transition-all duration-150">
               {formatCurrency(
-                isHovering && focusedCoord ? focusedCoord.point.value : totalValue,
+                isHovering && focusedCoord ? focusedCoord.point.value : totalEarned,
                 currency
               )}
             </span>
             <span className="text-sm text-[#A1A1AA] tabular-nums">
-              {isHovering && focusedCoord
-                ? `${focusedCoord.point.subLabel} · ${formatHours(focusedCoord.point.hours)}`
-                : `${formatHours(totalHours)} scheduled`}
+              {isHovering && focusedCoord ? (
+                <>
+                  {focusedCoord.point.subLabel}
+                  <span className="mx-1.5 text-[#71717A]">·</span>
+                  Earned
+                  {focusedCoord.point.expectedValue > 0 && (
+                    <>
+                      <span className="mx-1.5 text-[#71717A]">·</span>
+                      {formatCurrency(focusedCoord.point.expectedValue, currency)} expected
+                    </>
+                  )}
+                  <span className="mx-1.5 text-[#71717A]">·</span>
+                  {formatHours(focusedCoord.point.hours)}
+                </>
+              ) : (
+                <>
+                  Earned
+                  {totalExpected > 0 && (
+                    <>
+                      <span className="mx-1.5 text-[#71717A]">·</span>
+                      {formatCurrency(totalExpected, currency)} expected
+                    </>
+                  )}
+                  <span className="mx-1.5 text-[#71717A]">·</span>
+                  {formatHours(totalHours)} scheduled
+                </>
+              )}
             </span>
           </div>
         </div>
@@ -258,170 +306,181 @@ export const EarningsSplineChart: React.FC<EarningsSplineChartProps> = ({
         <div className="mt-6 rounded-2xl border border-dashed border-white/15 bg-white/[0.02] px-6 py-12 text-center">
           <p className="text-base font-medium text-white">No earnings data yet</p>
           <p className="mt-1 text-sm text-[#A1A1AA]">
-            Add a paid time block to see your {range === 'week' ? 'weekly' : 'monthly'} curve.
+            Add a paid time block to track earned and expected {range === 'week' ? 'weekly' : 'monthly'} income.
           </p>
         </div>
       ) : (
-      <div key={range} className="animate-chart-reveal mt-5 relative">
-        {/* Floating Glass Tooltip on Hover / Touch Scrub */}
-        {isHovering && focusedCoord && (
-          <div
-            className="pointer-events-none absolute -top-2 z-20 -translate-x-1/2 rounded-xl border border-white/20 bg-[#141418]/90 px-3 py-1.5 shadow-xl backdrop-blur-xl transition-all duration-150 ease-out"
-            style={{ left: `${tooltipLeftPct}%` }}
-          >
-            <div className="flex items-center gap-2 whitespace-nowrap text-xs">
-              <span className="font-medium text-[#A1A1AA]">{focusedCoord.point.subLabel}</span>
-              <span className="text-white/30">·</span>
-              <span className="font-mono font-semibold text-white tabular-nums">
-                {formatCurrency(focusedCoord.point.value, currency)}
-              </span>
-              <span className="text-white/30">·</span>
-              <span className="font-mono text-[#A1A1AA] tabular-nums">
-                {formatHours(focusedCoord.point.hours)}
-              </span>
-            </div>
-          </div>
-        )}
-
-        <svg
-          ref={svgRef}
-          viewBox={`0 0 ${width} ${height}`}
-          className="w-full h-52 sm:h-60 overflow-visible select-none touch-pan-y cursor-crosshair"
-          role="img"
-          aria-label={`${range === 'week' ? 'Weekly' : 'Monthly'} earnings spline chart`}
-          onPointerMove={(e) => handlePointerScrub(e.clientX)}
-          onPointerDown={(e) => handlePointerScrub(e.clientX)}
-          onPointerLeave={() => setActiveIndex(null)}
-        >
-          <defs>
-            <linearGradient id="xflowGlassArea" x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
-              <stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.06" />
-              <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
-            </linearGradient>
-            <filter id="xflowLineGlow" x="-10%" y="-20%" width="120%" height="140%">
-              <feGaussianBlur stdDeviation="3" result="blur" />
-              <feMerge>
-                <feMergeNode in="blur" />
-                <feMergeNode in="SourceGraphic" />
-              </feMerge>
-            </filter>
-          </defs>
-
-          {/* Subtle monochrome horizontal guide lines */}
-          {[0.25, 0.5, 0.75, 1].map((ratio) => {
-            const gy = padTop + innerH * (1 - ratio);
-            return (
-              <line
-                key={ratio}
-                x1={padLeft}
-                x2={width - padRight}
-                y1={gy}
-                y2={gy}
-                stroke="rgba(255,255,255,0.06)"
-                strokeDasharray="3 5"
-                strokeWidth="1"
-              />
-            );
-          })}
-
-          {/* Baseline */}
-          <line
-            x1={padLeft}
-            x2={width - padRight}
-            y1={baselineY}
-            y2={baselineY}
-            stroke="rgba(255,255,255,0.12)"
-            strokeWidth="1"
-          />
-
-          <text
-            x={width - padRight}
-            y={padTop - 8}
-            textAnchor="end"
-            fill="#71717A"
-            fontSize="11"
-            className="font-mono tabular-nums"
-          >
-            {formatCurrency(maxVal, currency)}
-          </text>
-
-          {areaPath && <path d={areaPath} fill="url(#xflowGlassArea)" />}
-
-          {linePath && (
-            <path
-              d={linePath}
-              fill="none"
-              stroke="#FFFFFF"
-              strokeWidth="2.75"
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              filter="url(#xflowLineGlow)"
-            />
-          )}
-
-          {/* Active vertical crosshair */}
-          {focusedCoord && isHovering && (
-            <line
-              x1={focusedCoord.x}
-              x2={focusedCoord.x}
-              y1={padTop}
-              y2={baselineY}
-              stroke="rgba(255,255,255,0.28)"
-              strokeWidth="1.25"
-              strokeDasharray="2 3"
-            />
-          )}
-
-          {/* Nodes & X-Axis Labels */}
-          {coords.map((c, idx) => {
-            const isSelected = focusedIdx === idx;
-            const showDot =
-              (isHovering && isSelected) || (!isHovering && (range === 'week' || idx === coords.length - 1));
-
-            return (
-              <g key={c.point.date}>
-                {visibleLabelIndices.has(idx) && (
-                  <text
-                    x={c.x}
-                    y={height - 6}
-                    textAnchor="middle"
-                    fill={isSelected ? '#FFFFFF' : '#71717A'}
-                    fontSize="12"
-                    fontWeight={isSelected ? '600' : '400'}
-                    className="transition-colors duration-150"
-                  >
-                    {c.point.label}
-                  </text>
-                )}
-
-                {showDot && (
+        <div key={range} className="animate-chart-reveal mt-5 relative">
+          {isHovering && focusedCoord && (
+            <div
+              className="pointer-events-none absolute -top-2 z-20 -translate-x-1/2 rounded-xl border border-white/20 bg-[#141418]/90 px-3 py-1.5 shadow-xl backdrop-blur-xl transition-all duration-150 ease-out"
+              style={{ left: `${tooltipLeftPct}%` }}
+            >
+              <div className="flex items-center gap-2 whitespace-nowrap text-xs">
+                <span className="font-medium text-[#A1A1AA]">{focusedCoord.point.subLabel}</span>
+                <span className="text-white/30">·</span>
+                <span className="font-mono font-semibold text-white tabular-nums">
+                  {formatCurrency(focusedCoord.point.value, currency)} earned
+                </span>
+                {focusedCoord.point.expectedValue > 0 && (
                   <>
-                    {isHovering && isSelected && (
+                    <span className="text-white/30">·</span>
+                    <span className="font-mono text-[#A1A1AA] tabular-nums">
+                      +{formatCurrency(focusedCoord.point.expectedValue, currency)} exp
+                    </span>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
+
+          <svg
+            ref={svgRef}
+            viewBox={`0 0 ${width} ${height}`}
+            className="w-full h-52 sm:h-60 overflow-visible select-none touch-pan-y cursor-crosshair"
+            role="img"
+            aria-label={`${range === 'week' ? 'Weekly' : 'Monthly'} earned spline chart`}
+            onPointerMove={(e) => handlePointerScrub(e.clientX)}
+            onPointerDown={(e) => handlePointerScrub(e.clientX)}
+            onPointerLeave={() => setActiveIndex(null)}
+          >
+            <defs>
+              <linearGradient id="xflowGlassArea" x1="0" y1="0" x2="0" y2="1">
+                <stop offset="0%" stopColor="#FFFFFF" stopOpacity="0.24" />
+                <stop offset="65%" stopColor="#FFFFFF" stopOpacity="0.06" />
+                <stop offset="100%" stopColor="#FFFFFF" stopOpacity="0" />
+              </linearGradient>
+              <filter id="xflowLineGlow" x="-10%" y="-20%" width="120%" height="140%">
+                <feGaussianBlur stdDeviation="3" result="blur" />
+                <feMerge>
+                  <feMergeNode in="blur" />
+                  <feMergeNode in="SourceGraphic" />
+                </feMerge>
+              </filter>
+            </defs>
+
+            {[0.25, 0.5, 0.75, 1].map((ratio) => {
+              const gy = padTop + innerH * (1 - ratio);
+              return (
+                <line
+                  key={ratio}
+                  x1={padLeft}
+                  x2={width - padRight}
+                  y1={gy}
+                  y2={gy}
+                  stroke="rgba(255,255,255,0.06)"
+                  strokeDasharray="3 5"
+                  strokeWidth="1"
+                />
+              );
+            })}
+
+            <line
+              x1={padLeft}
+              x2={width - padRight}
+              y1={baselineY}
+              y2={baselineY}
+              stroke="rgba(255,255,255,0.12)"
+              strokeWidth="1"
+            />
+
+            <text
+              x={width - padRight}
+              y={padTop - 8}
+              textAnchor="end"
+              fill="#71717A"
+              fontSize="11"
+              className="font-mono tabular-nums"
+            >
+              {formatCurrency(maxVal, currency)}
+            </text>
+
+            {totalExpected > 0 && expectedLinePath && (
+              <path
+                d={expectedLinePath}
+                fill="none"
+                stroke="rgba(255,255,255,0.3)"
+                strokeWidth="1.75"
+                strokeDasharray="4 4"
+                strokeLinecap="round"
+              />
+            )}
+
+            {areaPath && <path d={areaPath} fill="url(#xflowGlassArea)" />}
+
+            {earnedLinePath && (
+              <path
+                d={earnedLinePath}
+                fill="none"
+                stroke="#FFFFFF"
+                strokeWidth="2.75"
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                filter="url(#xflowLineGlow)"
+              />
+            )}
+
+            {focusedCoord && isHovering && (
+              <line
+                x1={focusedCoord.x}
+                x2={focusedCoord.x}
+                y1={padTop}
+                y2={baselineY}
+                stroke="rgba(255,255,255,0.28)"
+                strokeWidth="1.25"
+                strokeDasharray="2 3"
+              />
+            )}
+
+            {coords.map((c, idx) => {
+              const isSelected = focusedIdx === idx;
+              const showDot =
+                (isHovering && isSelected) ||
+                (!isHovering && (range === 'week' || idx === coords.length - 1));
+
+              return (
+                <g key={c.point.date}>
+                  {visibleLabelIndices.has(idx) && (
+                    <text
+                      x={c.x}
+                      y={height - 6}
+                      textAnchor="middle"
+                      fill={isSelected ? '#FFFFFF' : '#71717A'}
+                      fontSize="12"
+                      fontWeight={isSelected ? '600' : '400'}
+                      className="transition-colors duration-150"
+                    >
+                      {c.point.label}
+                    </text>
+                  )}
+
+                  {showDot && (
+                    <>
+                      {isHovering && isSelected && (
+                        <circle
+                          cx={c.x}
+                          cy={c.y}
+                          r={12}
+                          fill="rgba(255,255,255,0.16)"
+                          className="transition-all duration-150"
+                        />
+                      )}
                       <circle
                         cx={c.x}
                         cy={c.y}
-                        r={12}
-                        fill="rgba(255,255,255,0.16)"
+                        r={isSelected ? 5 : 3.25}
+                        fill={isSelected ? '#FFFFFF' : '#09090B'}
+                        stroke="#FFFFFF"
+                        strokeWidth={isSelected ? 2.5 : 2}
                         className="transition-all duration-150"
                       />
-                    )}
-                    <circle
-                      cx={c.x}
-                      cy={c.y}
-                      r={isSelected ? 5 : 3.25}
-                      fill={isSelected ? '#FFFFFF' : '#09090B'}
-                      stroke="#FFFFFF"
-                      strokeWidth={isSelected ? 2.5 : 2}
-                      className="transition-all duration-150"
-                    />
-                  </>
-                )}
-              </g>
-            );
-          })}
-        </svg>
-      </div>
+                    </>
+                  )}
+                </g>
+              );
+            })}
+          </svg>
+        </div>
       )}
     </section>
   );

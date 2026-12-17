@@ -13,8 +13,11 @@ export interface SplinePoint {
   label: string;
   subLabel: string;
   date: string;
-  value: number; // GBP base
+  value: number; // Earned GBP base
+  expectedValue: number; // Unfinished/expected GBP base
+  totalValue: number; // Earned + Expected
   hours: number;
+  completedHours: number;
 }
 
 export interface WeeklyHistoryRow {
@@ -22,13 +25,15 @@ export interface WeeklyHistoryRow {
   rangeLabel: string;
   hours: number;
   completedHours: number;
-  earnings: number; // GBP base
+  earned: number; // Completed GBP base
+  expected: number; // Remaining scheduled GBP base
+  earnings: number; // Total GBP base
   completedBlocks: number;
   totalBlocks: number;
 }
 
 export function useXFlowMetrics() {
-  const { projects, timeBlocks, monthlyGoal, settings } = useXFlow();
+  const { projects, resolvedBlocks, monthlyGoal, settings } = useXFlow();
 
   return useMemo(() => {
     const projectMap = new Map<string, Project>(projects.map((p) => [p.id, p]));
@@ -43,8 +48,8 @@ export function useXFlowMetrics() {
     const blockValue = (b: TimeBlock): number =>
       computeBlockValueGbp(b, projectMap.get(b.projectId), rounding);
 
-    // Today's metrics
-    const todayBlocks = timeBlocks
+    // Today's metrics (Earned = completed, Expected = upcoming/unfinished)
+    const todayBlocks = resolvedBlocks
       .filter((b) => b.date === todayIso)
       .sort((a, b) => a.startHour - b.startHour);
     const todayTotalHours =
@@ -55,60 +60,101 @@ export function useXFlowMetrics() {
         .filter((b) => b.status === 'completed')
         .reduce((sum, b) => sum + blockValue(b), 0)
     );
-    const todayProjected = Math.round(
-      todayBlocks.reduce((sum, b) => sum + blockValue(b), 0)
+    const todayExpected = Math.round(
+      todayBlocks
+        .filter((b) => b.status !== 'completed')
+        .reduce((sum, b) => sum + blockValue(b), 0)
     );
+    const todayProjected = todayEarned + todayExpected;
 
-    // Weekly earnings spline points (daily earnings)
+    // Weekly earnings spline points (Earned + Expected per day)
     const thisWeekDates = getWeekDates(0, now, weekStart);
     const weeklySpline: SplinePoint[] = thisWeekDates.map((date) => {
-      const dayBlocks = timeBlocks.filter((b) => b.date === date);
-      const val = Math.round(dayBlocks.reduce((s, b) => s + blockValue(b), 0));
+      const dayBlocks = resolvedBlocks.filter((b) => b.date === date);
+      const earned = Math.round(
+        dayBlocks.filter((b) => b.status === 'completed').reduce((s, b) => s + blockValue(b), 0)
+      );
+      const expected = Math.round(
+        dayBlocks.filter((b) => b.status !== 'completed').reduce((s, b) => s + blockValue(b), 0)
+      );
       const hrs = Math.round(dayBlocks.reduce((s, b) => s + b.durationHours, 0) * 10) / 10;
+      const completedHours =
+        Math.round(
+          dayBlocks
+            .filter((b) => b.status === 'completed')
+            .reduce((s, b) => s + b.durationHours, 0) * 10
+        ) / 10;
       return {
         label: getShortDayLabel(date),
         subLabel: getShortMonthDay(date),
         date,
-        value: val,
+        value: earned,
+        expectedValue: expected,
+        totalValue: earned + expected,
         hours: hrs,
+        completedHours,
       };
     });
 
     // Monthly cumulative earnings spline points
     const daysInMonth = new Date(currentYear, currentMonth + 1, 0).getDate();
     const todayDay = now.getDate();
-    let runningMonthEarnings = 0;
+    let runningMonthEarned = 0;
+    let runningMonthExpected = 0;
     let runningMonthHours = 0;
+    let runningMonthCompletedHours = 0;
     const monthlySpline: SplinePoint[] = [];
 
     for (let day = 1; day <= daysInMonth; day++) {
       const iso = `${monthPrefix}-${String(day).padStart(2, '0')}`;
-      const dayBlocks = timeBlocks.filter((b) => b.date === iso);
+      const dayBlocks = resolvedBlocks.filter((b) => b.date === iso);
       for (const b of dayBlocks) {
-        runningMonthEarnings += blockValue(b);
+        const val = blockValue(b);
+        if (b.status === 'completed') {
+          runningMonthEarned += val;
+          runningMonthCompletedHours += b.durationHours;
+        } else {
+          runningMonthExpected += val;
+        }
         runningMonthHours += b.durationHours;
       }
       if (day <= todayDay || dayBlocks.length > 0) {
+        const earnedInt = Math.round(runningMonthEarned);
+        const expectedInt = Math.round(runningMonthExpected);
         monthlySpline.push({
           label: `${day}`,
           subLabel: getShortMonthDay(iso),
           date: iso,
-          value: Math.round(runningMonthEarnings),
+          value: earnedInt,
+          expectedValue: expectedInt,
+          totalValue: earnedInt + expectedInt,
           hours: Math.round(runningMonthHours * 10) / 10,
+          completedHours: Math.round(runningMonthCompletedHours * 10) / 10,
         });
       }
     }
 
     // Monthly totals
-    const monthBlocks = timeBlocks.filter((b) => b.date.startsWith(monthPrefix));
+    const monthBlocks = resolvedBlocks.filter((b) => b.date.startsWith(monthPrefix));
     const monthEarned = Math.round(
       monthBlocks
         .filter((b) => b.status === 'completed')
         .reduce((s, b) => s + blockValue(b), 0)
     );
-    const monthProjected = Math.round(monthBlocks.reduce((s, b) => s + blockValue(b), 0));
+    const monthExpected = Math.round(
+      monthBlocks
+        .filter((b) => b.status !== 'completed')
+        .reduce((s, b) => s + blockValue(b), 0)
+    );
+    const monthProjected = monthEarned + monthExpected;
     const monthHours =
       Math.round(monthBlocks.reduce((s, b) => s + b.durationHours, 0) * 10) / 10;
+    const monthCompletedHours =
+      Math.round(
+        monthBlocks
+          .filter((b) => b.status === 'completed')
+          .reduce((s, b) => s + b.durationHours, 0) * 10
+      ) / 10;
     const goalPct =
       monthlyGoal > 0 ? Math.min(100, Math.round((monthEarned / monthlyGoal) * 100)) : 0;
 
@@ -116,7 +162,7 @@ export function useXFlowMetrics() {
     const buildHistoryRow = (offset: number, label: string): WeeklyHistoryRow => {
       const dates = getWeekDates(offset, now, weekStart);
       const dateSet = new Set(dates);
-      const wBlocks = timeBlocks.filter((b) => dateSet.has(b.date));
+      const wBlocks = resolvedBlocks.filter((b) => dateSet.has(b.date));
       const hours = Math.round(wBlocks.reduce((s, b) => s + b.durationHours, 0) * 10) / 10;
       const completedHours =
         Math.round(
@@ -124,7 +170,12 @@ export function useXFlowMetrics() {
             .filter((b) => b.status === 'completed')
             .reduce((s, b) => s + b.durationHours, 0) * 10
         ) / 10;
-      const earnings = Math.round(wBlocks.reduce((s, b) => s + blockValue(b), 0));
+      const earned = Math.round(
+        wBlocks.filter((b) => b.status === 'completed').reduce((s, b) => s + blockValue(b), 0)
+      );
+      const expected = Math.round(
+        wBlocks.filter((b) => b.status !== 'completed').reduce((s, b) => s + blockValue(b), 0)
+      );
       const completedBlocks = wBlocks.filter((b) => b.status === 'completed').length;
 
       return {
@@ -132,7 +183,9 @@ export function useXFlowMetrics() {
         rangeLabel: `${getShortMonthDay(dates[0])} – ${getShortMonthDay(dates[6])}`,
         hours,
         completedHours,
-        earnings,
+        earned,
+        expected,
+        earnings: earned + expected,
         completedBlocks,
         totalBlocks: wBlocks.length,
       };
@@ -151,14 +204,17 @@ export function useXFlowMetrics() {
       todayTotalHours,
       todayCompletedCount,
       todayEarned,
+      todayExpected,
       todayProjected,
       weeklySpline,
       monthlySpline,
       monthEarned,
+      monthExpected,
       monthProjected,
       monthHours,
+      monthCompletedHours,
       goalPct,
       weeklyHistory,
     };
-  }, [projects, timeBlocks, monthlyGoal, settings.rates.roundingRule, settings.profile.weekStartDay]);
+  }, [projects, resolvedBlocks, monthlyGoal, settings.rates.roundingRule, settings.profile.weekStartDay]);
 }

@@ -1,0 +1,398 @@
+rules_version = '2';
+
+service cloud.firestore {
+  match /databases/{database}/documents {
+    // Global default-deny safety net
+    match /{document=**} {
+      allow read, write: if false;
+    }
+
+    function incoming() {
+      return request.resource.data;
+    }
+
+    function existing() {
+      return resource.data;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedOwner(userId) {
+      return isSignedIn()
+        && request.auth.uid == userId
+        && request.auth.token.email_verified == true;
+    }
+
+    function isValidId(id) {
+      return id is string
+        && id.size() >= 1
+        && id.size() <= 128
+        && id.matches('^[a-zA-Z0-9_\\-]+$');
+    }
+
+    function isValidDateIso(val) {
+      return val is string
+        && val.size() == 10
+        && val.matches('^[0-9]{4}-[0-9]{2}-[0-9]{2}$');
+    }
+
+    function isBoundedStringList(arr, maxLen) {
+      return arr is list
+        && arr.size() <= maxLen
+        && (arr.size() == 0 || (arr[0] is string && arr[0].size() <= 256));
+    }
+
+    function isValidExternalSync(sync) {
+      return sync is map
+        && sync.keys().hasAll(['calendarId', 'eventId', 'lastSyncedAt'])
+        && sync.keys().hasOnly(['calendarId', 'eventId', 'etag', 'lastSyncedAt', 'conflictNote'])
+        && sync.calendarId is string && sync.calendarId.size() >= 1 && sync.calendarId.size() <= 256
+        && sync.eventId is string && sync.eventId.size() >= 1 && sync.eventId.size() <= 256
+        && sync.lastSyncedAt is string && sync.lastSyncedAt.size() >= 1 && sync.lastSyncedAt.size() <= 64
+        && (!('etag' in sync) || (sync.etag is string && sync.etag.size() <= 256))
+        && (!('conflictNote' in sync) || (sync.conflictNote is string && sync.conflictNote.size() <= 256));
+    }
+
+    function isValidRecurrenceRule(rule) {
+      return rule is map
+        && rule.keys().hasAll(['frequency', 'interval', 'startDate'])
+        && rule.keys().hasOnly([
+          'frequency',
+          'interval',
+          'byWeekdays',
+          'byMonthDay',
+          'byMonth',
+          'startDate',
+          'endDate'
+        ])
+        && rule.frequency in ['weekly', 'monthly', 'yearly']
+        && rule.interval is number && rule.interval >= 1 && rule.interval <= 52
+        && isValidDateIso(rule.startDate)
+        && (!('endDate' in rule) || isValidDateIso(rule.endDate))
+        && (!('byWeekdays' in rule) || (
+          rule.byWeekdays is list
+          && rule.byWeekdays.size() <= 7
+          && (rule.byWeekdays.size() == 0 || rule.byWeekdays[0] in ['MO', 'TU', 'WE', 'TH', 'FR', 'SA', 'SU'])
+        ))
+        && (!('byMonthDay' in rule) || (rule.byMonthDay is number && rule.byMonthDay >= 1 && rule.byMonthDay <= 31))
+        && (!('byMonth' in rule) || (rule.byMonth is number && rule.byMonth >= 1 && rule.byMonth <= 12));
+    }
+
+    function isValidUserWorkspace(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'monthlyGoal',
+          'hiddenCalendarIds',
+          'settings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'monthlyGoal',
+          'hiddenCalendarIds',
+          'settings',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.monthlyGoal is number
+        && data.monthlyGoal >= 0
+        && data.monthlyGoal <= 100000000
+        && isBoundedStringList(data.hiddenCalendarIds, 50)
+        && data.settings is map
+        && data.settings.keys().hasOnly([
+          'profile',
+          'rates',
+          'availability',
+          'calendar',
+          'timeBlocks',
+          'earnings',
+          'notifications',
+          'appearance',
+          'integrations',
+          'privacy'
+        ])
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidProject(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'name',
+          'client',
+          'billingMode',
+          'hourlyRate',
+          'fixedPrice',
+          'billable',
+          'archived',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'name',
+          'client',
+          'billingMode',
+          'hourlyRate',
+          'fixedPrice',
+          'billable',
+          'archived',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.name is string && data.name.size() >= 1 && data.name.size() <= 160
+        && data.client is string && data.client.size() <= 160
+        && data.billingMode in ['hourly', 'fixed']
+        && data.hourlyRate is number && data.hourlyRate >= 0 && data.hourlyRate <= 1000000
+        && data.fixedPrice is number && data.fixedPrice >= 0 && data.fixedPrice <= 10000000
+        && data.billable is bool
+        && data.archived is bool
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidTimeBlock(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'projectId',
+          'date',
+          'startHour',
+          'durationHours',
+          'status',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'projectId',
+          'date',
+          'startHour',
+          'durationHours',
+          'status',
+          'billingMode',
+          'hourlyRateOverride',
+          'fixedPrice',
+          'notes',
+          'reminderMinutes',
+          'externalSync',
+          'seriesId',
+          'occurrenceDate',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.projectId is string && data.projectId.size() <= 128
+        && isValidDateIso(data.date)
+        && data.startHour is number && data.startHour >= 0 && data.startHour < 24
+        && data.durationHours is number && data.durationHours > 0 && data.durationHours <= 24
+        && data.status in ['scheduled', 'in_progress', 'completed']
+        && (!('billingMode' in data) || data.billingMode in ['hourly', 'fixed'])
+        && (!('hourlyRateOverride' in data) || (data.hourlyRateOverride is number && data.hourlyRateOverride >= 0 && data.hourlyRateOverride <= 1000000))
+        && (!('fixedPrice' in data) || (data.fixedPrice is number && data.fixedPrice >= 0 && data.fixedPrice <= 10000000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && (!('reminderMinutes' in data) || (data.reminderMinutes is number && data.reminderMinutes >= 0 && data.reminderMinutes <= 1440))
+        && (!('externalSync' in data) || isValidExternalSync(data.externalSync))
+        && (!('seriesId' in data) || isValidId(data.seriesId))
+        && (!('occurrenceDate' in data) || isValidDateIso(data.occurrenceDate))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    function isValidRecurringSeries(data, userId) {
+      return data.keys().hasAll([
+          'ownerId',
+          'title',
+          'projectId',
+          'startHour',
+          'durationHours',
+          'rule',
+          'excludedDates',
+          'completedDates',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.keys().hasOnly([
+          'ownerId',
+          'title',
+          'projectId',
+          'startHour',
+          'durationHours',
+          'billingMode',
+          'hourlyRateOverride',
+          'fixedPrice',
+          'notes',
+          'reminderMinutes',
+          'rule',
+          'excludedDates',
+          'completedDates',
+          'externalSync',
+          'createdAt',
+          'updatedAt'
+        ])
+        && data.ownerId is string
+        && data.ownerId == userId
+        && data.ownerId == request.auth.uid
+        && data.title is string && data.title.size() >= 1 && data.title.size() <= 200
+        && data.projectId is string && data.projectId.size() <= 128
+        && data.startHour is number && data.startHour >= 0 && data.startHour < 24
+        && data.durationHours is number && data.durationHours > 0 && data.durationHours <= 24
+        && (!('billingMode' in data) || data.billingMode in ['hourly', 'fixed'])
+        && (!('hourlyRateOverride' in data) || (data.hourlyRateOverride is number && data.hourlyRateOverride >= 0 && data.hourlyRateOverride <= 1000000))
+        && (!('fixedPrice' in data) || (data.fixedPrice is number && data.fixedPrice >= 0 && data.fixedPrice <= 10000000))
+        && (!('notes' in data) || (data.notes is string && data.notes.size() <= 1000))
+        && (!('reminderMinutes' in data) || (data.reminderMinutes is number && data.reminderMinutes >= 0 && data.reminderMinutes <= 1440))
+        && isValidRecurrenceRule(data.rule)
+        && isBoundedStringList(data.excludedDates, 500)
+        && isBoundedStringList(data.completedDates, 500)
+        && (!('externalSync' in data) || isValidExternalSync(data.externalSync))
+        && data.createdAt is timestamp
+        && data.updatedAt is timestamp;
+    }
+
+    match /users/{userId} {
+      allow get: if isValidId(userId) && isVerifiedOwner(userId);
+      allow list: if false;
+      allow create: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().createdAt == request.time
+        && incoming().updatedAt == request.time;
+      allow update: if isValidId(userId)
+        && isVerifiedOwner(userId)
+        && isValidUserWorkspace(incoming(), userId)
+        && incoming().ownerId == existing().ownerId
+        && incoming().createdAt == existing().createdAt
+        && incoming().updatedAt == request.time
+        && incoming().diff(existing()).affectedKeys().hasOnly([
+          'monthlyGoal',
+          'hiddenCalendarIds',
+          'settings',
+          'updatedAt'
+        ]);
+      allow delete: if isValidId(userId) && isVerifiedOwner(userId);
+
+      match /projects/{projectId} {
+        allow get: if isValidId(userId) && isValidId(projectId) && isVerifiedOwner(userId);
+        allow list: if isValidId(userId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(projectId)
+          && isVerifiedOwner(userId)
+          && isValidProject(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(projectId)
+          && isVerifiedOwner(userId)
+          && isValidProject(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'name',
+            'client',
+            'billingMode',
+            'hourlyRate',
+            'fixedPrice',
+            'billable',
+            'archived',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(projectId) && isVerifiedOwner(userId);
+      }
+
+      match /blocks/{blockId} {
+        allow get: if isValidId(userId) && isValidId(blockId) && isVerifiedOwner(userId);
+        allow list: if isValidId(userId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(blockId)
+          && isVerifiedOwner(userId)
+          && isValidTimeBlock(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(blockId)
+          && isVerifiedOwner(userId)
+          && isValidTimeBlock(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'projectId',
+            'date',
+            'startHour',
+            'durationHours',
+            'status',
+            'billingMode',
+            'hourlyRateOverride',
+            'fixedPrice',
+            'notes',
+            'reminderMinutes',
+            'externalSync',
+            'seriesId',
+            'occurrenceDate',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(blockId) && isVerifiedOwner(userId);
+      }
+
+      match /series/{seriesId} {
+        allow get: if isValidId(userId) && isValidId(seriesId) && isVerifiedOwner(userId);
+        allow list: if isValidId(userId)
+          && isVerifiedOwner(userId)
+          && existing().ownerId == request.auth.uid;
+        allow create: if isValidId(userId)
+          && isValidId(seriesId)
+          && isVerifiedOwner(userId)
+          && isValidRecurringSeries(incoming(), userId)
+          && incoming().createdAt == request.time
+          && incoming().updatedAt == request.time
+          && exists(/databases/$(database)/documents/users/$(userId));
+        allow update: if isValidId(userId)
+          && isValidId(seriesId)
+          && isVerifiedOwner(userId)
+          && isValidRecurringSeries(incoming(), userId)
+          && incoming().ownerId == existing().ownerId
+          && incoming().createdAt == existing().createdAt
+          && incoming().updatedAt == request.time
+          && incoming().diff(existing()).affectedKeys().hasOnly([
+            'title',
+            'projectId',
+            'startHour',
+            'durationHours',
+            'billingMode',
+            'hourlyRateOverride',
+            'fixedPrice',
+            'notes',
+            'reminderMinutes',
+            'rule',
+            'excludedDates',
+            'completedDates',
+            'externalSync',
+            'updatedAt'
+          ]);
+        allow delete: if isValidId(userId) && isValidId(seriesId) && isVerifiedOwner(userId);
+      }
+    }
+  }
+}

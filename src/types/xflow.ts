@@ -12,6 +12,30 @@ export type FontScale = 'standard' | 'large' | 'xlarge';
 
 export type GlassIntensity = 'subtle' | 'standard' | 'rich';
 
+export type DayOfWeekKey = 'mon' | 'tue' | 'wed' | 'thu' | 'fri' | 'sat' | 'sun';
+
+export interface DayAvailability {
+  enabled: boolean;
+  startHour: number; // Decimal hours e.g. 9
+  endHour: number; // Decimal hours e.g. 17
+}
+
+export type WeeklyAvailability = Record<DayOfWeekKey, DayAvailability>;
+
+export type RecurrenceFrequency = 'weekly' | 'monthly' | 'yearly';
+
+export type RecurrenceWeekday = 'MO' | 'TU' | 'WE' | 'TH' | 'FR' | 'SA' | 'SU';
+
+export interface RecurrenceRule {
+  frequency: RecurrenceFrequency;
+  interval: number;
+  byWeekdays?: RecurrenceWeekday[];
+  byMonthDay?: number; // 1..31
+  byMonth?: number; // 1..12
+  startDate: string; // YYYY-MM-DD
+  endDate?: string; // YYYY-MM-DD optional
+}
+
 export interface Project {
   id: string;
   name: string;
@@ -44,6 +68,27 @@ export interface TimeBlock {
   fixedPrice?: number; // Stored in GBP base
   notes?: string;
   reminderMinutes?: number;
+  externalSync?: ExternalSyncMeta;
+  seriesId?: string;
+  occurrenceDate?: string;
+  // Runtime-only marker for materialized recurring occurrences (not persisted)
+  isRecurringVirtual?: boolean;
+}
+
+export interface RecurringSeries {
+  id: string;
+  title: string;
+  projectId: string;
+  startHour: number;
+  durationHours: number;
+  billingMode?: BillingMode;
+  hourlyRateOverride?: number; // GBP base
+  fixedPrice?: number; // GBP base
+  notes?: string;
+  reminderMinutes?: number;
+  rule: RecurrenceRule;
+  excludedDates: string[]; // YYYY-MM-DD skipped or detached occurrences
+  completedDates: string[]; // YYYY-MM-DD completed occurrences
   externalSync?: ExternalSyncMeta;
 }
 
@@ -92,6 +137,7 @@ export interface XFlowSettings {
     defaultFixedPrice: number; // GBP base
     roundingRule: RoundingRule;
   };
+  availability: WeeklyAvailability;
   calendar: {
     twoWaySync: boolean;
     conflictDetection: boolean;
@@ -136,6 +182,7 @@ export interface XFlowSettings {
 export interface XFlowPersistedState {
   projects: Project[];
   timeBlocks: TimeBlock[];
+  recurringSeries: RecurringSeries[];
   hiddenCalendarIds: string[];
   monthlyGoal: number; // Stored in GBP base
   activeTimer: ActiveTimer | null;

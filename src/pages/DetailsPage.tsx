@@ -1,9 +1,11 @@
 import React, { useMemo, useState } from 'react';
 import {
   Calendar as CalendarIcon,
+  CalendarClock,
   Check,
   ChevronLeft,
   ChevronRight,
+  Download,
   Eye,
   EyeOff,
   LogOut,
@@ -11,10 +13,17 @@ import {
   Play,
   Plus,
   RefreshCw,
+  Repeat,
   X,
 } from 'lucide-react';
 import { useXFlow } from '../context/XFlowContext';
+import { buildIcsCalendar, downloadIcsFile } from '../lib/icsExport';
 import { TimeBlock } from '../types/xflow';
+import {
+  DAY_KEY_LABELS,
+  getDayAvailabilitySummary,
+  getWeekAvailabilitySummary,
+} from '../utils/availability';
 import {
   addDays,
   computeBlockValueGbp,
@@ -31,7 +40,7 @@ import {
 } from '../utils/formatters';
 
 interface DetailsPageProps {
-  onOpenNewBlock: (defaults?: { date?: string; startHour?: number }) => void;
+  onOpenNewBlock: (defaults?: { date?: string; startHour?: number; endHour?: number }) => void;
   onEditBlock: (block: TimeBlock) => void;
 }
 
@@ -63,8 +72,11 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   onEditBlock,
 }) => {
   const {
+    authUser,
     projects,
     timeBlocks,
+    recurringSeries,
+    resolvedBlocks,
     settings,
     activeTimer,
     googleConnected,
@@ -103,14 +115,14 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
 
   const scopedBlocks = useMemo(() => {
     if (scope === 'day') {
-      return timeBlocks.filter((b) => b.date === selectedDate);
+      return resolvedBlocks.filter((b) => b.date === selectedDate);
     }
     if (scope === 'week') {
       const set = new Set(weekDates);
-      return timeBlocks.filter((b) => set.has(b.date));
+      return resolvedBlocks.filter((b) => set.has(b.date));
     }
-    return timeBlocks.filter((b) => b.date.startsWith(monthInfo.monthPrefix));
-  }, [scope, selectedDate, weekDates, monthInfo.monthPrefix, timeBlocks]);
+    return resolvedBlocks.filter((b) => b.date.startsWith(monthInfo.monthPrefix));
+  }, [scope, selectedDate, weekDates, monthInfo.monthPrefix, resolvedBlocks]);
 
   const { upcomingBlocks, pastBlocks } = useMemo(() => {
     const upcoming: TimeBlock[] = [];
@@ -138,19 +150,66 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
   const summary = useMemo(() => {
     const totalHours =
       Math.round(scopedBlocks.reduce((s, b) => s + b.durationHours, 0) * 10) / 10;
-    const totalValueGbp = Math.round(
-      scopedBlocks.reduce(
-        (s, b) => s + computeBlockValueGbp(b, projectMap.get(b.projectId), settings.rates.roundingRule),
-        0
-      )
-    );
+    let earnedGbp = 0;
+    let expectedGbp = 0;
+    for (const b of scopedBlocks) {
+      const val = computeBlockValueGbp(b, projectMap.get(b.projectId), settings.rates.roundingRule);
+      if (b.status === 'completed') {
+        earnedGbp += val;
+      } else {
+        expectedGbp += val;
+      }
+    }
     return {
       totalHours,
-      totalValueGbp,
+      earnedGbp: Math.round(earnedGbp),
+      expectedGbp: Math.round(expectedGbp),
       upcomingCount: upcomingBlocks.length,
       pastCount: pastBlocks.length,
     };
   }, [scopedBlocks, upcomingBlocks.length, pastBlocks.length, projectMap, settings.rates.roundingRule]);
+
+  const dayAvailability = useMemo(() => {
+    const dayBlocks = resolvedBlocks.filter((b) => b.date === selectedDate);
+    const dayExternal = googleConnected
+      ? visibleExternalEvents.filter(
+          (ev) => !ev.isAllDay && toISODate(new Date(ev.startUtc)) === selectedDate
+        )
+      : [];
+    return getDayAvailabilitySummary(
+      selectedDate,
+      settings.availability,
+      dayBlocks,
+      dayExternal,
+      settings.timeBlocks.bufferMinutes
+    );
+  }, [
+    googleConnected,
+    resolvedBlocks,
+    selectedDate,
+    settings.availability,
+    settings.timeBlocks.bufferMinutes,
+    visibleExternalEvents,
+  ]);
+
+  const weekAvailability = useMemo(
+    () =>
+      getWeekAvailabilitySummary(
+        weekDates,
+        settings.availability,
+        resolvedBlocks,
+        googleConnected ? visibleExternalEvents : [],
+        settings.timeBlocks.bufferMinutes
+      ),
+    [
+      googleConnected,
+      resolvedBlocks,
+      settings.availability,
+      settings.timeBlocks.bufferMinutes,
+      visibleExternalEvents,
+      weekDates,
+    ]
+  );
 
   const scopedExternalEvents = useMemo(() => {
     if (!googleConnected || visibleExternalEvents.length === 0) return [];
@@ -236,13 +295,21 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             </button>
 
             <div className="min-w-0 pt-1">
-              <h3
-                className={`text-base font-medium transition-colors ${
-                  isCompleted ? 'text-[#71717A] line-through' : 'text-white'
-                }`}
-              >
-                {block.title}
-              </h3>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3
+                  className={`text-base font-medium transition-colors ${
+                    isCompleted ? 'text-[#71717A] line-through' : 'text-white'
+                  }`}
+                >
+                  {block.title}
+                </h3>
+                {block.seriesId && (
+                  <span className="inline-flex items-center gap-1 rounded-md border border-white/15 bg-white/[0.04] px-2 py-0.5 text-[11px] font-medium text-[#A1A1AA]">
+                    <Repeat className="h-3 w-3" />
+                    Recurring
+                  </span>
+                )}
+              </div>
 
               <p className="mt-1 text-sm text-[#A1A1AA] tabular-nums">
                 {scope !== 'day' && (
@@ -275,11 +342,19 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
           </div>
 
           <div className="flex shrink-0 flex-col items-end gap-2 pt-1">
-            <span className="font-mono text-sm font-semibold text-white tabular-nums">
-              {earnedGbp > 0 || proj?.billable
-                ? `${formatCurrency(earnedGbp, currency)}${isFixed ? ' fixed' : ''}`
-                : 'Personal'}
-            </span>
+            {earnedGbp > 0 || proj?.billable ? (
+              <div className="text-right">
+                <span className="block font-mono text-sm font-semibold text-white tabular-nums">
+                  {formatCurrency(earnedGbp, currency)}
+                  {isFixed ? ' fixed' : ''}
+                </span>
+                <span className="block text-[11px] text-[#A1A1AA]">
+                  {isCompleted ? 'Earned' : 'Expected'}
+                </span>
+              </div>
+            ) : (
+              <span className="text-xs text-[#71717A]">Personal</span>
+            )}
 
             <div className="flex items-center gap-1.5">
               {!isCompleted && !isFocused && (
@@ -407,7 +482,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             {getWeekDates(0, parseDateSafe(selectedDate), weekStart).map((iso) => {
               const isSelected = iso === selectedDate;
               const isToday = iso === todayIso;
-              const hasBlocks = timeBlocks.some((b) => b.date === iso);
+              const hasBlocks = resolvedBlocks.some((b) => b.date === iso);
               return (
                 <button
                   key={iso}
@@ -466,7 +541,7 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
                   <div key={`blank-${i}`} />
                 ));
                 const days = monthInfo.dates.map((iso) => {
-                  const count = timeBlocks.filter((b) => b.date === iso).length;
+                  const count = resolvedBlocks.filter((b) => b.date === iso).length;
                   const isToday = iso === todayIso;
                   return (
                     <button
@@ -512,19 +587,127 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
             </strong>
           </span>
           <span>
-            Total:{' '}
+            Hours:{' '}
             <strong className="font-mono font-semibold text-white tabular-nums">
               {formatHours(summary.totalHours)}
             </strong>
           </span>
           <span>
-            Value:{' '}
+            Earned:{' '}
             <strong className="font-mono font-semibold text-white tabular-nums">
-              {formatCurrency(summary.totalValueGbp, currency)}
+              {formatCurrency(summary.earnedGbp, currency)}
+            </strong>
+          </span>
+          <span>
+            Expected:{' '}
+            <strong className="font-mono font-semibold text-white tabular-nums">
+              {formatCurrency(summary.expectedGbp, currency)}
             </strong>
           </span>
         </div>
       </section>
+
+      {/* Weekly / Day Availability & Open Booking Slots */}
+      {scope !== 'month' && (
+        <section className="glass-panel rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2.5">
+              <CalendarClock className="h-5 w-5 text-white" />
+              <div>
+                <h2 className="text-base font-medium text-white">
+                  {scope === 'day'
+                    ? `${DAY_KEY_LABELS[dayAvailability.dayKey].full} Availability`
+                    : 'Weekly Availability & Open Slots'}
+                </h2>
+                <p className="text-xs text-[#A1A1AA] tabular-nums">
+                  {scope === 'day'
+                    ? dayAvailability.enabled
+                      ? `${formatHours(dayAvailability.bookedHours)} booked · ${formatHours(
+                          dayAvailability.openHours
+                        )} open of ${formatHours(dayAvailability.availableHours)}`
+                      : 'Marked unavailable'
+                    : `${formatHours(weekAvailability.totalBookedHours)} booked · ${formatHours(
+                        weekAvailability.totalOpenHours
+                      )} open of ${formatHours(weekAvailability.totalAvailableHours)} available`}
+                </p>
+              </div>
+            </div>
+          </div>
+
+          {scope === 'day' ? (
+            dayAvailability.enabled && dayAvailability.openSlots.length > 0 ? (
+              <div className="flex flex-wrap gap-2">
+                {dayAvailability.openSlots.map((slot, idx) => (
+                  <button
+                    key={`${slot.date}-${idx}`}
+                    type="button"
+                    onClick={() =>
+                      onOpenNewBlock({
+                        date: slot.date,
+                        startHour: slot.startHour,
+                        endHour: slot.endHour,
+                      })
+                    }
+                    className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/15 bg-white/[0.03] px-3 py-1.5 font-mono text-xs text-white transition-all hover:border-white hover:bg-white hover:text-[#09090B] active:scale-[0.97]"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    {formatTimeDecimal(slot.startHour)} – {formatTimeDecimal(slot.endHour)} (
+                    {formatHours(slot.durationHours)})
+                  </button>
+                ))}
+              </div>
+            ) : (
+              <p className="text-xs text-[#71717A]">
+                {dayAvailability.enabled
+                  ? 'All available hours are booked on this day.'
+                  : 'Edit weekly availability in Settings to open booking hours for this day.'}
+              </p>
+            )
+          ) : (
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+              {weekAvailability.days.map((d) => (
+                <div
+                  key={d.date}
+                  className="rounded-2xl border border-white/10 bg-white/[0.025] p-3.5 space-y-2"
+                >
+                  <div className="flex items-center justify-between text-xs">
+                    <span className="font-semibold text-white">
+                      {DAY_KEY_LABELS[d.dayKey].short} · {getShortMonthDay(d.date)}
+                    </span>
+                    <span className="font-mono text-[#A1A1AA] tabular-nums">
+                      {d.enabled ? `${formatHours(d.openHours)} open` : 'Off'}
+                    </span>
+                  </div>
+                  {d.enabled && d.openSlots.length > 0 ? (
+                    <div className="flex flex-wrap gap-1.5">
+                      {d.openSlots.slice(0, 2).map((slot, idx) => (
+                        <button
+                          key={`${slot.date}-${idx}`}
+                          type="button"
+                          onClick={() =>
+                            onOpenNewBlock({
+                              date: slot.date,
+                              startHour: slot.startHour,
+                              endHour: slot.endHour,
+                            })
+                          }
+                          className="rounded-lg border border-white/15 bg-[#09090B]/70 px-2 py-1 font-mono text-[11px] text-white transition-all hover:border-white hover:bg-white hover:text-[#09090B]"
+                        >
+                          + {formatTimeDecimal(slot.startHour)}–{formatTimeDecimal(slot.endHour)}
+                        </button>
+                      ))}
+                    </div>
+                  ) : (
+                    <p className="text-[11px] text-[#71717A]">
+                      {d.enabled ? 'Fully booked' : 'Unavailable'}
+                    </p>
+                  )}
+                </div>
+              ))}
+            </div>
+          )}
+        </section>
+      )}
 
       {/* Upcoming & Past History Groups */}
       <div key={`${scope}-${periodHeading}`} className="animate-fade-up space-y-6">
@@ -567,52 +750,79 @@ export const DetailsPage: React.FC<DetailsPageProps> = ({
         </section>
       </div>
 
-      {/* Optional Google Calendar Sync */}
+      {/* Calendar Sync & .ics Export */}
       <section className="glass-panel rounded-3xl p-5 sm:p-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3">
             <CalendarIcon className="h-5 w-5 text-white" />
             <div>
-              <h2 className="text-base font-medium text-white">Google Calendar</h2>
+              <h2 className="text-base font-medium text-white">Calendar Sync &amp; Export</h2>
               <p className="text-xs text-[#A1A1AA]">
                 {googleConnected
-                  ? `Connected as ${googleEmail}`
-                  : 'Optional sync to see busy events and export blocks'}
+                  ? `Google Calendar connected as ${googleEmail}`
+                  : authUser
+                  ? 'Reconnect Google Calendar to sync events, or export .ics for Outlook / iCloud'
+                  : 'Connect Google Calendar or export .ics for Outlook / Apple iCloud'}
               </p>
             </div>
           </div>
 
-          {!googleConnected ? (
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
-              disabled={isConnecting}
-              onClick={handleGoogleSignIn}
-              className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl bg-white px-4 py-2 text-sm font-semibold text-[#09090B] transition-all duration-150 hover:bg-white/90 disabled:opacity-50 active:scale-[0.97]"
+              onClick={() => {
+                const ics = buildIcsCalendar(
+                  timeBlocks,
+                  recurringSeries,
+                  projects,
+                  settings.profile.timezone,
+                  settings.privacy.stripCalendarDescriptions
+                );
+                downloadIcsFile(`xflow-schedule-${toISODate(new Date())}.ics`, ics);
+                showToast('Downloaded .ics calendar file');
+              }}
+              className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-white/10 active:scale-[0.97]"
             >
-              <GoogleMark />
-              {isConnecting ? 'Connecting...' : 'Sign in with Google'}
+              <Download className="h-4 w-4" />
+              Export .ics
             </button>
-          ) : (
-            <div className="flex items-center gap-2">
+
+            {!googleConnected ? (
               <button
                 type="button"
-                disabled={isSyncingGoogle}
-                onClick={() => void syncGoogleCalendar()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-white/10 disabled:opacity-50 active:scale-[0.97]"
+                disabled={isConnecting}
+                onClick={handleGoogleSignIn}
+                className="inline-flex min-h-[42px] items-center gap-2 rounded-2xl bg-white px-4 py-2 text-sm font-semibold text-[#09090B] transition-all duration-150 hover:bg-white/90 disabled:opacity-50 active:scale-[0.97]"
               >
-                <RefreshCw className={`h-4 w-4 ${isSyncingGoogle ? 'animate-spin' : ''}`} />
-                Sync
+                <GoogleMark />
+                {isConnecting
+                  ? 'Connecting...'
+                  : authUser
+                  ? 'Reconnect Google Calendar'
+                  : 'Sign in with Google'}
               </button>
-              <button
-                type="button"
-                onClick={() => void disconnectGoogleCalendar()}
-                className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-1.5 text-sm font-medium text-[#A1A1AA] transition-colors hover:text-white active:scale-[0.97]"
-              >
-                <LogOut className="h-4 w-4" />
-                Disconnect
-              </button>
-            </div>
-          )}
+            ) : (
+              <>
+                <button
+                  type="button"
+                  disabled={isSyncingGoogle}
+                  onClick={() => void syncGoogleCalendar()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-1.5 text-sm font-medium text-white transition-colors hover:bg-white/10 disabled:opacity-50 active:scale-[0.97]"
+                >
+                  <RefreshCw className={`h-4 w-4 ${isSyncingGoogle ? 'animate-spin' : ''}`} />
+                  Sync
+                </button>
+                <button
+                  type="button"
+                  onClick={() => void disconnectGoogleCalendar()}
+                  className="inline-flex min-h-[40px] items-center gap-1.5 rounded-xl border border-white/15 px-3.5 py-1.5 text-sm font-medium text-[#A1A1AA] transition-colors hover:text-white active:scale-[0.97]"
+                >
+                  <LogOut className="h-4 w-4" />
+                  Disconnect
+                </button>
+              </>
+            )}
+          </div>
         </div>
 
         {googleConnected && calendarSources.length > 0 && (

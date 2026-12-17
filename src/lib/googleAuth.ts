@@ -1,24 +1,19 @@
-import { initializeApp } from 'firebase/app';
 import {
   GoogleAuthProvider,
   User,
-  createUserWithEmailAndPassword,
   deleteUser,
-  getAuth,
   onAuthStateChanged,
-  signInWithEmailAndPassword,
   signInWithPopup,
 } from 'firebase/auth';
-import firebaseConfig from '../../firebase-applet-config.json';
+import { auth } from './firebaseClient';
 
+// Minimal privacy-first scopes: OpenID profile & email come standard with GoogleAuthProvider,
+// plus Google Calendar read/write events, calendar list, and availability.
 export const GOOGLE_CALENDAR_SCOPES = [
   'https://www.googleapis.com/auth/calendar.events',
   'https://www.googleapis.com/auth/calendar.calendarlist.readonly',
   'https://www.googleapis.com/auth/calendar.freebusy',
 ];
-
-const app = initializeApp(firebaseConfig);
-const auth = getAuth(app);
 
 const provider = new GoogleAuthProvider();
 for (const scope of GOOGLE_CALENDAR_SCOPES) {
@@ -26,65 +21,30 @@ for (const scope of GOOGLE_CALENDAR_SCOPES) {
 }
 provider.setCustomParameters({ prompt: 'select_account' });
 
-let isSigningIn = false;
-// Keep Google access token strictly in JS memory (never localStorage or sessionStorage)
+// Keep Google OAuth access token strictly in JS memory (never localStorage or sessionStorage)
 let cachedAccessToken: string | null = null;
 
-export function initGoogleAuth(
-  onAuthSuccess: (user: User, token: string) => void,
-  onAuthSignedOut: () => void
+export function initAccountListener(
+  onAuthReady: (user: User | null, accessToken: string | null) => void
 ): () => void {
   return onAuthStateChanged(auth, (user) => {
-    if (user && cachedAccessToken) {
-      onAuthSuccess(user, cachedAccessToken);
-    } else if (!isSigningIn) {
+    if (!user) {
       cachedAccessToken = null;
-      onAuthSignedOut();
+      onAuthReady(null, null);
+      return;
     }
+    onAuthReady(user, cachedAccessToken);
   });
-}
-
-export function initAccountListener(onUserChange: (user: User | null) => void): () => void {
-  return onAuthStateChanged(auth, (user) => {
-    onUserChange(user);
-  });
-}
-
-export async function signUpAccount(email: string, password: string): Promise<User> {
-  const cred = await createUserWithEmailAndPassword(auth, email.trim(), password);
-  return cred.user;
-}
-
-export async function signInAccount(email: string, password: string): Promise<User> {
-  const cred = await signInWithEmailAndPassword(auth, email.trim(), password);
-  return cred.user;
-}
-
-export async function signOutAccount(): Promise<void> {
-  cachedAccessToken = null;
-  await auth.signOut();
-}
-
-export async function deleteCurrentAccount(): Promise<void> {
-  const user = auth.currentUser;
-  if (!user) throw new Error('No active account signed in.');
-  cachedAccessToken = null;
-  await deleteUser(user);
 }
 
 export async function googleSignIn(): Promise<{ user: User; accessToken: string }> {
-  try {
-    isSigningIn = true;
-    const result = await signInWithPopup(auth, provider);
-    const credential = GoogleAuthProvider.credentialFromResult(result);
-    if (!credential?.accessToken) {
-      throw new Error('Google Calendar permission was not granted.');
-    }
-    cachedAccessToken = credential.accessToken;
-    return { user: result.user, accessToken: cachedAccessToken };
-  } finally {
-    isSigningIn = false;
+  const result = await signInWithPopup(auth, provider);
+  const credential = GoogleAuthProvider.credentialFromResult(result);
+  if (!credential?.accessToken) {
+    throw new Error('Google Calendar permission was not granted.');
   }
+  cachedAccessToken = credential.accessToken;
+  return { user: result.user, accessToken: cachedAccessToken };
 }
 
 export function getGoogleAccessToken(): string | null {
@@ -98,4 +58,11 @@ export function clearGoogleAccessToken(): void {
 export async function googleSignOut(): Promise<void> {
   cachedAccessToken = null;
   await auth.signOut();
+}
+
+export async function deleteCurrentAccount(): Promise<void> {
+  const user = auth.currentUser;
+  if (!user) throw new Error('No active account signed in.');
+  cachedAccessToken = null;
+  await deleteUser(user);
 }

@@ -1,0 +1,277 @@
+{
+  "entities": {
+    "UserWorkspace": {
+      "title": "UserWorkspace",
+      "description": "Root workspace state, preferences, weekly availability, and monthly goal owned by a single user.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "monthlyGoal": {
+          "type": "number"
+        },
+        "hiddenCalendarIds": {
+          "type": "array",
+          "description": "IDs of hidden external Google calendars."
+        },
+        "settings": {
+          "type": "object",
+          "description": "User settings including profile, rates, weekly availability, calendar sync, notifications, and appearance."
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": ["ownerId", "monthlyGoal", "hiddenCalendarIds", "settings", "createdAt", "updatedAt"]
+    },
+    "ProjectRecord": {
+      "title": "ProjectRecord",
+      "description": "Client or personal project with hourly or fixed pricing.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "name": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 160
+        },
+        "client": {
+          "type": "string",
+          "maxLength": 160
+        },
+        "billingMode": {
+          "type": "string",
+          "enum": ["hourly", "fixed"]
+        },
+        "hourlyRate": {
+          "type": "number"
+        },
+        "fixedPrice": {
+          "type": "number"
+        },
+        "billable": {
+          "type": "boolean"
+        },
+        "archived": {
+          "type": "boolean"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "name",
+        "client",
+        "billingMode",
+        "hourlyRate",
+        "fixedPrice",
+        "billable",
+        "archived",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "TimeBlockRecord": {
+      "title": "TimeBlockRecord",
+      "description": "Individual scheduled or completed time block.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "date": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "startHour": {
+          "type": "number"
+        },
+        "durationHours": {
+          "type": "number"
+        },
+        "status": {
+          "type": "string",
+          "enum": ["scheduled", "in_progress", "completed"]
+        },
+        "billingMode": {
+          "type": "string",
+          "enum": ["hourly", "fixed"]
+        },
+        "hourlyRateOverride": {
+          "type": "number"
+        },
+        "fixedPrice": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "reminderMinutes": {
+          "type": "number"
+        },
+        "externalSync": {
+          "type": "object"
+        },
+        "seriesId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "occurrenceDate": {
+          "type": "string",
+          "minLength": 10,
+          "maxLength": 10,
+          "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}$"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "projectId",
+        "date",
+        "startHour",
+        "durationHours",
+        "status",
+        "createdAt",
+        "updatedAt"
+      ]
+    },
+    "RecurringSeriesRecord": {
+      "title": "RecurringSeriesRecord",
+      "description": "Recurring booking rule series with exceptions and per-date completions.",
+      "type": "object",
+      "properties": {
+        "ownerId": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 128,
+          "pattern": "^[a-zA-Z0-9_\\-]+$"
+        },
+        "title": {
+          "type": "string",
+          "minLength": 1,
+          "maxLength": 200
+        },
+        "projectId": {
+          "type": "string",
+          "maxLength": 128
+        },
+        "startHour": {
+          "type": "number"
+        },
+        "durationHours": {
+          "type": "number"
+        },
+        "billingMode": {
+          "type": "string",
+          "enum": ["hourly", "fixed"]
+        },
+        "hourlyRateOverride": {
+          "type": "number"
+        },
+        "fixedPrice": {
+          "type": "number"
+        },
+        "notes": {
+          "type": "string",
+          "maxLength": 1000
+        },
+        "reminderMinutes": {
+          "type": "number"
+        },
+        "rule": {
+          "type": "object"
+        },
+        "excludedDates": {
+          "type": "array"
+        },
+        "completedDates": {
+          "type": "array"
+        },
+        "externalSync": {
+          "type": "object"
+        },
+        "createdAt": {
+          "type": "string",
+          "format": "date-time"
+        },
+        "updatedAt": {
+          "type": "string",
+          "format": "date-time"
+        }
+      },
+      "required": [
+        "ownerId",
+        "title",
+        "projectId",
+        "startHour",
+        "durationHours",
+        "rule",
+        "excludedDates",
+        "completedDates",
+        "createdAt",
+        "updatedAt"
+      ]
+    }
+  },
+  "firestore": {
+    "/users/{userId}": {
+      "schema": { "$ref": "#/entities/UserWorkspace" },
+      "description": "Private workspace settings, weekly availability, and monthly goal per authenticated user."
+    },
+    "/users/{userId}/projects/{projectId}": {
+      "schema": { "$ref": "#/entities/ProjectRecord" },
+      "description": "Projects and rate definitions owned by the user."
+    },
+    "/users/{userId}/blocks/{blockId}": {
+      "schema": { "$ref": "#/entities/TimeBlockRecord" },
+      "description": "Time blocks and detached recurring overrides owned by the user."
+    },
+    "/users/{userId}/series/{seriesId}": {
+      "schema": { "$ref": "#/entities/RecurringSeriesRecord" },
+      "description": "Recurring booking series definitions owned by the user."
+    }
+  }
+}

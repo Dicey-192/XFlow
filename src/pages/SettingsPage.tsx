@@ -5,6 +5,7 @@ import {
   Bell,
   Briefcase,
   Calendar,
+  CalendarClock,
   ChevronRight,
   Clock,
   Coins,
@@ -19,6 +20,7 @@ import {
   Plug,
   Plus,
   RefreshCw,
+  Repeat,
   ShieldCheck,
   TrendingUp,
   Upload,
@@ -26,19 +28,37 @@ import {
 } from 'lucide-react';
 import { ProjectModal } from '../components/modals/ProjectModal';
 import { useXFlow } from '../context/XFlowContext';
-import { CurrencyCode, FontScale, GlassIntensity, Project, RoundingRule } from '../types/xflow';
+import { buildIcsCalendar, downloadIcsFile } from '../lib/icsExport';
+import {
+  CurrencyCode,
+  DayOfWeekKey,
+  FontScale,
+  GlassIntensity,
+  Project,
+  RoundingRule,
+} from '../types/xflow';
+import {
+  DAY_KEY_LABELS,
+  ORDERED_DAYS_MONDAY,
+  ORDERED_DAYS_SUNDAY,
+} from '../utils/availability';
 import {
   computeBlockValueGbp,
   convertFromGbp,
   convertToGbp,
   CURRENCY_META,
+  decimalToTimeInput,
   formatCurrency,
+  formatHours,
   formatTimeDecimal,
+  timeInputToDecimal,
+  toISODate,
 } from '../utils/formatters';
 
 export type SettingsSectionId =
   | 'profile'
   | 'rates'
+  | 'availability'
   | 'projects'
   | 'calendar'
   | 'timeblocks'
@@ -53,6 +73,7 @@ export type SettingsSectionId =
 interface SettingsPageProps {
   initialSection?: SettingsSectionId;
   onBack?: () => void;
+  onOpenRecurringForProject?: (projectId: string) => void;
 }
 
 const SECTIONS: Array<{
@@ -63,15 +84,21 @@ const SECTIONS: Array<{
 }> = [
   { id: 'profile', title: 'Profile', subtitle: 'Name, timezone & hours', icon: User },
   { id: 'rates', title: 'Rates & Currency', subtitle: 'GBP default & conversion', icon: Coins },
-  { id: 'projects', title: 'Clients & Projects', subtitle: 'Hourly & fixed rates', icon: Briefcase },
-  { id: 'calendar', title: 'Calendar & Sync', subtitle: 'Google & external sync', icon: Calendar },
+  {
+    id: 'availability',
+    title: 'Availability',
+    subtitle: 'Weekly hours & open slots',
+    icon: CalendarClock,
+  },
+  { id: 'projects', title: 'Clients & Projects', subtitle: 'Hourly, fixed & recurring', icon: Briefcase },
+  { id: 'calendar', title: 'Calendar & Sync', subtitle: 'Google & .ics calendar', icon: Calendar },
   { id: 'timeblocks', title: 'Time Blocks', subtitle: 'Durations & buffers', icon: Clock },
   { id: 'earnings', title: 'Earnings', subtitle: 'Goals & invoice info', icon: TrendingUp },
   { id: 'notifications', title: 'Notifications', subtitle: 'Reminders & alerts', icon: Bell },
   { id: 'appearance', title: 'Appearance', subtitle: 'Font size & glass', icon: Palette },
-  { id: 'data', title: 'Data & Export', subtitle: 'CSV, JSON & reset', icon: Database },
+  { id: 'data', title: 'Data & Export', subtitle: 'CSV, JSON, .ics & reset', icon: Database },
   { id: 'integrations', title: 'Integrations', subtitle: 'Webhooks & exports', icon: Plug },
-  { id: 'account', title: 'Account & Security', subtitle: 'Sign up & sign in', icon: Lock },
+  { id: 'account', title: 'Account & Security', subtitle: 'Google identity & session', icon: Lock },
   { id: 'privacy', title: 'Privacy', subtitle: 'Open-source & local-first', icon: ShieldCheck },
 ];
 
@@ -116,13 +143,20 @@ const ToggleRow: React.FC<{
   </div>
 );
 
-export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBack }) => {
+export const SettingsPage: React.FC<SettingsPageProps> = ({
+  initialSection,
+  onBack,
+  onOpenRecurringForProject,
+}) => {
   const {
+    authUser,
     projects,
     timeBlocks,
+    recurringSeries,
     monthlyGoal,
     settings,
     accountEmail,
+    accountName,
     googleConnected,
     googleEmail,
     calendarSources,
@@ -137,8 +171,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
     exportWorkspaceJson,
     importWorkspaceState,
     clearAllWorkspaceData,
-    signUpUser,
-    signInUser,
+    signInWithGoogle,
     signOutUser,
     deleteUserAccount,
     showToast,
@@ -162,10 +195,6 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
 
   const [confirmClear, setConfirmClear] = useState(false);
   const [confirmDeleteAcct, setConfirmDeleteAcct] = useState(false);
-
-  const [authMode, setAuthMode] = useState<'signin' | 'signup'>('signup');
-  const [authEmail, setAuthEmail] = useState('');
-  const [authPassword, setAuthPassword] = useState('');
   const [authBusy, setAuthBusy] = useState(false);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -242,25 +271,43 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
     e.target.value = '';
   };
 
-  const handleAuthSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!authEmail.trim() || authPassword.length < 6) {
-      showToast('Enter a valid email and 6+ character password');
-      return;
-    }
+  const handleExportIcs = () => {
+    const ics = buildIcsCalendar(
+      timeBlocks,
+      recurringSeries,
+      projects,
+      settings.profile.timezone,
+      settings.privacy.stripCalendarDescriptions
+    );
+    downloadIcsFile(`xflow-schedule-${toISODate(new Date())}.ics`, ics);
+    showToast('Downloaded .ics calendar file');
+  };
+
+  const handleGoogleAccountSignIn = async () => {
     setAuthBusy(true);
     try {
-      if (authMode === 'signup') {
-        await signUpUser(authEmail, authPassword);
-      } else {
-        await signInUser(authEmail, authPassword);
-      }
-      setAuthPassword('');
+      await signInWithGoogle();
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Authentication failed');
+      showToast(err instanceof Error ? err.message : 'Google sign-in cancelled');
     } finally {
       setAuthBusy(false);
     }
+  };
+
+  const handleDayAvailabilityChange = (
+    dayKey: DayOfWeekKey,
+    patch: { enabled?: boolean; startHour?: number; endHour?: number }
+  ) => {
+    const current = settings.availability[dayKey] ?? {
+      enabled: false,
+      startHour: 9,
+      endHour: 17,
+    };
+    const next = { ...current, ...patch };
+    if (next.endHour <= next.startHour) {
+      next.endHour = Math.min(23.75, next.startHour + 1);
+    }
+    updateSettings('availability', { [dayKey]: next });
   };
 
   const renderSectionContent = () => {
@@ -484,6 +531,108 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
           </div>
         );
 
+      case 'availability': {
+        const orderedDays =
+          settings.profile.weekStartDay === 'sunday'
+            ? ORDERED_DAYS_SUNDAY
+            : ORDERED_DAYS_MONDAY;
+        const totalWeeklyHours = orderedDays.reduce((sum, key) => {
+          const d = settings.availability[key];
+          if (!d?.enabled) return sum;
+          return sum + Math.max(0, d.endHour - d.startHour);
+        }, 0);
+
+        return (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-2 rounded-2xl border border-white/12 bg-white/[0.03] px-4 py-3.5">
+              <div>
+                <p className="text-sm font-medium text-white">Weekly Available Hours</p>
+                <p className="text-xs text-[#A1A1AA]">
+                  Open booking slots and conflict warnings derive from these hours.
+                </p>
+              </div>
+              <span className="font-mono text-lg font-semibold text-white tabular-nums">
+                {formatHours(totalWeeklyHours)} / wk
+              </span>
+            </div>
+
+            <div className="space-y-2">
+              {orderedDays.map((dayKey) => {
+                const cfg = settings.availability[dayKey] ?? {
+                  enabled: false,
+                  startHour: 9,
+                  endHour: 17,
+                };
+                return (
+                  <div
+                    key={dayKey}
+                    className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.025] px-4 py-3"
+                  >
+                    <div className="flex items-center gap-3 min-w-[130px]">
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={cfg.enabled}
+                        aria-label={`Toggle ${DAY_KEY_LABELS[dayKey].full}`}
+                        onClick={() =>
+                          handleDayAvailabilityChange(dayKey, { enabled: !cfg.enabled })
+                        }
+                        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors duration-200 ${
+                          cfg.enabled ? 'bg-white' : 'bg-[#27272A]'
+                        }`}
+                      >
+                        <span
+                          className={`block h-4 w-4 rounded-full transition-transform duration-200 ${
+                            cfg.enabled ? 'translate-x-6 bg-[#09090B]' : 'translate-x-1 bg-white'
+                          }`}
+                        />
+                      </button>
+                      <span
+                        className={`text-sm font-medium ${
+                          cfg.enabled ? 'text-white' : 'text-[#71717A]'
+                        }`}
+                      >
+                        {DAY_KEY_LABELS[dayKey].full}
+                      </span>
+                    </div>
+
+                    {cfg.enabled ? (
+                      <div className="flex items-center gap-2">
+                        <input
+                          type="time"
+                          value={decimalToTimeInput(cfg.startHour)}
+                          onChange={(e) =>
+                            handleDayAvailabilityChange(dayKey, {
+                              startHour: timeInputToDecimal(e.target.value),
+                            })
+                          }
+                          aria-label={`${DAY_KEY_LABELS[dayKey].full} start`}
+                          className="rounded-xl border border-white/15 bg-[#09090B]/90 px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-white"
+                        />
+                        <span className="text-xs text-[#71717A]">to</span>
+                        <input
+                          type="time"
+                          value={decimalToTimeInput(cfg.endHour)}
+                          onChange={(e) =>
+                            handleDayAvailabilityChange(dayKey, {
+                              endHour: timeInputToDecimal(e.target.value),
+                            })
+                          }
+                          aria-label={`${DAY_KEY_LABELS[dayKey].full} end`}
+                          className="rounded-xl border border-white/15 bg-[#09090B]/90 px-2.5 py-1.5 font-mono text-xs text-white outline-none focus:border-white"
+                        />
+                      </div>
+                    ) : (
+                      <span className="text-xs text-[#71717A]">Unavailable</span>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      }
+
       case 'projects': {
         const list = projects.filter((p) => (showArchived ? true : !p.archived));
         return (
@@ -515,7 +664,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
               <div className="rounded-2xl border border-dashed border-white/15 bg-white/[0.02] px-6 py-8 text-center">
                 <p className="text-sm font-medium text-white">No clients or projects yet</p>
                 <p className="mt-1 text-xs text-[#A1A1AA]">
-                  Add a project to attach reusable hourly or fixed-price rates.
+                  Add a project to attach reusable hourly, fixed-price, or recurring schedules.
                 </p>
               </div>
             ) : (
@@ -523,7 +672,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
                 {list.map((proj) => (
                   <div
                     key={proj.id}
-                    className="flex items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0"
+                    className="flex flex-wrap items-center justify-between gap-3 py-3.5 first:pt-0 last:pb-0"
                   >
                     <div className="min-w-0">
                       <p
@@ -534,7 +683,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
                         {proj.name}
                       </p>
                       <p className="text-xs text-[#A1A1AA]">
-                        {proj.client} · {proj.billable ? proj.billingMode === 'fixed' ? 'Fixed price' : 'Hourly rate' : 'Personal'}
+                        {proj.client || 'No client'} ·{' '}
+                        {proj.billable
+                          ? proj.billingMode === 'fixed'
+                            ? 'Fixed price'
+                            : 'Hourly rate'
+                          : 'Personal'}
                       </p>
                     </div>
 
@@ -546,6 +700,19 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
                           ? `${formatCurrency(proj.fixedPrice, currency)} fixed`
                           : `${formatCurrency(proj.hourlyRate, currency)}/hr`}
                       </span>
+
+                      {!proj.archived && onOpenRecurringForProject && (
+                        <button
+                          type="button"
+                          onClick={() => onOpenRecurringForProject(proj.id)}
+                          aria-label={`Book recurring for ${proj.name}`}
+                          title="Book Recurring"
+                          className="inline-flex h-10 items-center gap-1.5 rounded-xl border border-white/15 px-3 text-xs font-medium text-white hover:border-white hover:bg-white hover:text-[#09090B]"
+                        >
+                          <Repeat className="h-3.5 w-3.5" />
+                          <span className="hidden sm:inline">Recurring</span>
+                        </button>
+                      )}
 
                       <button
                         type="button"
@@ -584,7 +751,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
                 <div>
                   <p className="text-base font-medium text-white">Google Calendar</p>
                   <p className="text-xs text-[#A1A1AA]">
-                    {googleConnected ? `Connected as ${googleEmail}` : 'Not connected'}
+                    {googleConnected
+                      ? `Connected as ${googleEmail}`
+                      : authUser
+                      ? 'Reconnect to grant a fresh calendar sync session'
+                      : 'Not connected'}
                   </p>
                 </div>
 
@@ -594,7 +765,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
                     onClick={() => void connectGoogleCalendar().catch(() => showToast('Cancelled'))}
                     className="min-h-[40px] rounded-xl bg-white px-4 py-2 text-xs font-semibold text-[#09090B] hover:bg-white/90"
                   >
-                    Connect Google
+                    {authUser ? 'Reconnect Google Calendar' : 'Connect Google'}
                   </button>
                 ) : (
                   <div className="flex items-center gap-2">
@@ -640,8 +811,21 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
               )}
             </div>
 
-            <div className="rounded-2xl border border-white/10 bg-white/[0.02] p-4 text-xs text-[#A1A1AA]">
-              Outlook &amp; Apple iCloud calendars can import exported blocks via ICS/CSV from Data &amp; Export.
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-white/10 bg-white/[0.02] p-4">
+              <div className="max-w-sm">
+                <p className="text-sm font-medium text-white">Outlook &amp; Apple iCloud (.ics)</p>
+                <p className="mt-0.5 text-xs text-[#A1A1AA]">
+                  Download an RFC 5545 calendar file including recurring RRULE schedules and reminders.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={handleExportIcs}
+                className="inline-flex min-h-[38px] items-center gap-1.5 rounded-xl border border-white/20 px-3.5 py-2 text-xs font-medium text-white hover:bg-white hover:text-[#09090B]"
+              >
+                <Download className="h-3.5 w-3.5" />
+                Download .ics
+              </button>
             </div>
 
             <ToggleRow
@@ -765,12 +949,12 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
               </label>
               <input
                 type="number"
-                min={100}
+                min={0}
                 step={250}
                 value={Math.round(convertFromGbp(monthlyGoal, currency))}
                 onChange={(e) => {
-                  const valGbp = convertToGbp(Number(e.target.value) || 0, currency);
-                  if (valGbp > 0) setMonthlyGoal(valGbp);
+                  const valGbp = convertToGbp(Math.max(0, Number(e.target.value) || 0), currency);
+                  setMonthlyGoal(valGbp);
                 }}
                 className="mt-2 w-full rounded-2xl border border-white/15 bg-[#09090B]/80 px-4 py-3 font-mono text-base text-white outline-none focus:border-white"
               />
@@ -928,14 +1112,23 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
       case 'data':
         return (
           <div className="space-y-4">
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               <button
                 type="button"
                 onClick={handleExportCsv}
                 className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl bg-white px-4 py-3 text-sm font-semibold text-[#09090B] transition-all hover:bg-white/90 active:scale-[0.97]"
               >
                 <Download className="h-4 w-4" />
-                Export CSV ({currency})
+                CSV ({currency})
+              </button>
+
+              <button
+                type="button"
+                onClick={handleExportIcs}
+                className="flex min-h-[54px] items-center justify-center gap-2 rounded-2xl border border-white/20 bg-white/[0.04] px-4 py-3 text-sm font-medium text-white transition-all hover:bg-white/10 active:scale-[0.97]"
+              >
+                <Download className="h-4 w-4" />
+                Calendar (.ics)
               </button>
 
               <button
@@ -1054,8 +1247,11 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
             {accountEmail ? (
               <div className="space-y-4">
                 <div className="rounded-2xl border border-white/15 bg-white/[0.04] p-4">
-                  <p className="text-xs text-[#A1A1AA]">Signed in as</p>
-                  <p className="mt-1 text-base font-medium text-white">{accountEmail}</p>
+                  <p className="text-xs text-[#A1A1AA]">Signed in with Google</p>
+                  {accountName && (
+                    <p className="mt-1 text-base font-semibold text-white">{accountName}</p>
+                  )}
+                  <p className="mt-0.5 text-sm text-[#A1A1AA]">{accountEmail}</p>
                 </div>
 
                 <div className="flex flex-wrap gap-3">
@@ -1078,7 +1274,7 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
                     </button>
                   ) : (
                     <div className="flex items-center gap-2 rounded-2xl border border-white/25 px-3 py-1.5 text-xs">
-                      <span className="text-white">Confirm delete?</span>
+                      <span className="text-white">Delete cloud account &amp; data?</span>
                       <button
                         type="button"
                         onClick={() =>
@@ -1106,61 +1302,30 @@ export const SettingsPage: React.FC<SettingsPageProps> = ({ initialSection, onBa
                 </div>
               </div>
             ) : (
-              <form onSubmit={handleAuthSubmit} className="space-y-4">
-                <div className="grid grid-cols-2 gap-1.5 rounded-2xl border border-white/10 bg-[#09090B]/80 p-1">
-                  {(['signup', 'signin'] as const).map((m) => (
-                    <button
-                      key={m}
-                      type="button"
-                      onClick={() => setAuthMode(m)}
-                      className={`min-h-[40px] rounded-xl text-sm font-medium transition-all ${
-                        authMode === m
-                          ? 'bg-white text-[#09090B]'
-                          : 'text-[#A1A1AA] hover:text-white'
-                      }`}
-                    >
-                      {m === 'signup' ? 'Create Account' : 'Sign In'}
-                    </button>
-                  ))}
+              <div className="space-y-4">
+                <div className="rounded-2xl border border-white/12 bg-white/[0.03] p-4 space-y-1.5">
+                  <p className="text-sm font-medium text-white">Local-Only Session</p>
+                  <p className="text-xs leading-relaxed text-[#A1A1AA]">
+                    Your data is currently stored locally on this device. Sign in with Google to
+                    tie your workspace to your Google identity and sync across refreshes and devices.
+                  </p>
                 </div>
 
-                <div>
-                  <label className="block text-sm font-medium text-white">Email</label>
-                  <input
-                    type="email"
-                    required
-                    value={authEmail}
-                    onChange={(e) => setAuthEmail(e.target.value)}
-                    placeholder="you@example.com"
-                    className="mt-2 w-full rounded-2xl border border-white/15 bg-[#09090B]/80 px-4 py-3 text-base text-white placeholder-[#71717A] outline-none focus:border-white"
-                  />
-                </div>
-
-                <div>
-                  <label className="block text-sm font-medium text-white">Password</label>
-                  <input
-                    type="password"
-                    required
-                    minLength={6}
-                    value={authPassword}
-                    onChange={(e) => setAuthPassword(e.target.value)}
-                    placeholder="At least 6 characters"
-                    className="mt-2 w-full rounded-2xl border border-white/15 bg-[#09090B]/80 px-4 py-3 text-base text-white placeholder-[#71717A] outline-none focus:border-white"
-                  />
+                <div className="rounded-2xl border border-white/10 bg-[#09090B]/70 p-4 text-xs text-[#A1A1AA] space-y-1">
+                  <p className="font-medium text-white">Minimal Scopes Requested</p>
+                  <p>· Profile &amp; email (account identity only)</p>
+                  <p>· Google Calendar read/write (block export &amp; busy slots)</p>
                 </div>
 
                 <button
-                  type="submit"
+                  type="button"
                   disabled={authBusy}
+                  onClick={handleGoogleAccountSignIn}
                   className="min-h-[46px] w-full rounded-2xl bg-white px-5 py-2.5 text-sm font-semibold text-[#09090B] transition-all hover:bg-white/90 disabled:opacity-50"
                 >
-                  {authBusy
-                    ? 'Please wait...'
-                    : authMode === 'signup'
-                    ? 'Create Open-Source Account'
-                    : 'Sign In'}
+                  {authBusy ? 'Connecting...' : 'Sign in with Google'}
                 </button>
-              </form>
+              </div>
             )}
           </div>
         );

@@ -1,5 +1,5 @@
 import React from 'react';
-import { Check, Pencil, Play, Plus } from 'lucide-react';
+import { Check, Pencil, Play, Plus, Repeat } from 'lucide-react';
 import { ActiveTimerBanner } from '../components/ActiveTimerBanner';
 import { EarningsSplineChart } from '../components/charts/EarningsSplineChart';
 import { useXFlow } from '../context/XFlowContext';
@@ -14,7 +14,7 @@ import {
 } from '../utils/formatters';
 
 interface DashboardPageProps {
-  onOpenNewBlock: (defaults?: { date?: string; startHour?: number }) => void;
+  onOpenNewBlock: (defaults?: { date?: string; startHour?: number; endHour?: number }) => void;
   onEditBlock: (block: TimeBlock) => void;
 }
 
@@ -68,10 +68,15 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
             </p>
           </div>
           <div>
-            <p className="text-xs sm:text-sm text-[#A1A1AA]">Today</p>
+            <p className="text-xs sm:text-sm text-[#A1A1AA]">Earned</p>
             <p className="mt-1 font-mono text-xl sm:text-2xl font-semibold text-white tabular-nums">
-              {formatCurrency(metrics.todayProjected, currency)}
+              {formatCurrency(metrics.todayEarned, currency)}
             </p>
+            {metrics.todayExpected > 0 && (
+              <p className="mt-0.5 font-mono text-xs text-[#A1A1AA] tabular-nums">
+                {formatCurrency(metrics.todayExpected, currency)} expected
+              </p>
+            )}
           </div>
         </div>
 
@@ -131,13 +136,21 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                     </button>
 
                     <div className="min-w-0">
-                      <p
-                        className={`truncate text-base font-medium transition-all duration-200 ${
-                          isCompleted ? 'text-[#71717A] line-through' : 'text-white'
-                        }`}
-                      >
-                        {block.title}
-                      </p>
+                      <div className="flex items-center gap-1.5">
+                        <p
+                          className={`truncate text-base font-medium transition-all duration-200 ${
+                            isCompleted ? 'text-[#71717A] line-through' : 'text-white'
+                          }`}
+                        >
+                          {block.title}
+                        </p>
+                        {block.seriesId && (
+                          <Repeat
+                            className="h-3.5 w-3.5 shrink-0 text-[#A1A1AA]"
+                            aria-label="Recurring series"
+                          />
+                        )}
+                      </div>
                       <p className="mt-0.5 truncate text-sm text-[#A1A1AA] tabular-nums">
                         <span className="font-mono">
                           {formatTimeDecimal(block.startHour)} –{' '}
@@ -156,7 +169,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
                             <span className="mx-1.5 text-[#71717A]">·</span>
                             <span className="font-mono text-white">
                               {formatCurrency(blockValueGbp, currency)}
-                              {isFixed ? ' fixed' : ''}
+                              {isFixed ? ' fixed' : ''} · {isCompleted ? 'Earned' : 'Expected'}
                             </span>
                           </>
                         )}
@@ -192,7 +205,7 @@ export const DashboardPage: React.FC<DashboardPageProps> = ({
         </div>
       </section>
 
-      {/* Single Visual Chart: Smooth Earnings Spline */}
+      {/* Single Visual Chart: Smooth Earned Spline */}
       <EarningsSplineChart
         weeklyPoints={metrics.weeklySpline}
         monthlyPoints={metrics.monthlySpline}

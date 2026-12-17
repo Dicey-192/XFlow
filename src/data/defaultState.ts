@@ -1,4 +1,16 @@
-import { XFlowPersistedState, XFlowSettings } from '../types/xflow';
+import { WeeklyAvailability, XFlowPersistedState, XFlowSettings } from '../types/xflow';
+
+export function createDefaultAvailability(): WeeklyAvailability {
+  return {
+    mon: { enabled: true, startHour: 9, endHour: 17 },
+    tue: { enabled: true, startHour: 9, endHour: 17 },
+    wed: { enabled: true, startHour: 9, endHour: 17 },
+    thu: { enabled: true, startHour: 9, endHour: 17 },
+    fri: { enabled: true, startHour: 9, endHour: 17 },
+    sat: { enabled: false, startHour: 10, endHour: 14 },
+    sun: { enabled: false, startHour: 10, endHour: 14 },
+  };
+}
 
 export function createDefaultSettings(): XFlowSettings {
   let detectedTz = 'Europe/London';
@@ -24,6 +36,7 @@ export function createDefaultSettings(): XFlowSettings {
       defaultFixedPrice: 0,
       roundingRule: 'exact',
     },
+    availability: createDefaultAvailability(),
     calendar: {
       twoWaySync: true,
       conflictDetection: true,
@@ -70,6 +83,7 @@ export function createEmptyState(): XFlowPersistedState {
   return {
     projects: [],
     timeBlocks: [],
+    recurringSeries: [],
     hiddenCalendarIds: [],
     monthlyGoal: 0,
     activeTimer: null,

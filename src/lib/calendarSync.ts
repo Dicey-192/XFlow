@@ -45,8 +45,8 @@ export function utcIsoToLocalBlockTiming(
   const y = s.getFullYear();
   const m = String(s.getMonth() + 1).padStart(2, '0');
   const d = String(s.getDate()).padStart(2, '0');
-  const startHour = Math.round((s.getHours() + s.getMinutes() / 60) * 4) / 4;
-  const diffHours = Math.max(0.25, Math.round(((e.getTime() - s.getTime()) / 3600000) * 4) / 4);
+  const startHour = Math.round((s.getHours() + s.getMinutes() / 60) * 12) / 12;
+  const diffHours = Math.max(1 / 60, Math.round(((e.getTime() - s.getTime()) / 3600000) * 12) / 12);
   return {
     date: `${y}-${m}-${d}`,
     startHour,
@@ -161,6 +161,7 @@ export async function createGoogleCalendarEvent(
     endUtc: string;
     timezone: string;
     reminderMinutes?: number;
+    recurrence?: string[];
   }
 ): Promise<{ eventId: string; etag?: string }> {
   const res = await fetch(
@@ -176,6 +177,9 @@ export async function createGoogleCalendarEvent(
         description: payload.description,
         start: { dateTime: payload.startUtc, timeZone: payload.timezone },
         end: { dateTime: payload.endUtc, timeZone: payload.timezone },
+        ...(payload.recurrence && payload.recurrence.length > 0
+          ? { recurrence: payload.recurrence }
+          : {}),
         reminders:
           typeof payload.reminderMinutes === 'number' && payload.reminderMinutes > 0
             ? {
@@ -203,6 +207,7 @@ export async function updateGoogleCalendarEvent(
     endUtc: string;
     timezone: string;
     reminderMinutes?: number;
+    recurrence?: string[];
   }
 ): Promise<{ etag?: string }> {
   const res = await fetch(
@@ -220,6 +225,7 @@ export async function updateGoogleCalendarEvent(
         description: payload.description,
         start: { dateTime: payload.startUtc, timeZone: payload.timezone },
         end: { dateTime: payload.endUtc, timeZone: payload.timezone },
+        ...(payload.recurrence ? { recurrence: payload.recurrence } : {}),
         reminders:
           typeof payload.reminderMinutes === 'number' && payload.reminderMinutes > 0
             ? {

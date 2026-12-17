@@ -1,5 +1,6 @@
 import React, { useCallback, useState } from 'react';
 import { CalendarDays, LayoutGrid, Plus, Settings, TrendingUp, X } from 'lucide-react';
+import { SignedOutGate } from './components/SignedOutGate';
 import { CalendarConfirmModal } from './components/modals/CalendarConfirmModal';
 import { TimeBlockModal } from './components/modals/TimeBlockModal';
 import { XFlowProvider, useXFlow } from './context/XFlowContext';
@@ -22,8 +23,16 @@ const NAV_ITEMS: Array<{
   { id: 'settings', label: 'Settings', icon: Settings },
 ];
 
+type BlockModalDefaults = {
+  date?: string;
+  startHour?: number;
+  endHour?: number;
+  projectId?: string;
+  recurring?: boolean;
+};
+
 const AppShell: React.FC = () => {
-  const { toastMessage, dismissToast } = useXFlow();
+  const { isCheckingAuth, needsAuthGate, toastMessage, dismissToast } = useXFlow();
 
   const [activePage, setActivePage] = useState<AppPage>('dashboard');
   const [slideDir, setSlideDir] = useState<'left' | 'right' | 'none'>('none');
@@ -31,7 +40,7 @@ const AppShell: React.FC = () => {
 
   const [blockModalOpen, setBlockModalOpen] = useState(false);
   const [editingBlock, setEditingBlock] = useState<TimeBlock | null>(null);
-  const [modalDefaults, setModalDefaults] = useState<{ date?: string; startHour?: number }>({});
+  const [modalDefaults, setModalDefaults] = useState<BlockModalDefaults>({});
 
   const navigateTo = useCallback(
     (nextPage: AppPage, section?: SettingsSectionId) => {
@@ -46,7 +55,7 @@ const AppShell: React.FC = () => {
     [activePage]
   );
 
-  const openNewBlock = useCallback((defaults?: { date?: string; startHour?: number }) => {
+  const openNewBlock = useCallback((defaults?: BlockModalDefaults) => {
     setEditingBlock(null);
     setModalDefaults(defaults ?? {});
     setBlockModalOpen(true);
@@ -57,6 +66,20 @@ const AppShell: React.FC = () => {
     setModalDefaults({});
     setBlockModalOpen(true);
   }, []);
+
+  if (isCheckingAuth) {
+    return (
+      <div className="flex min-h-screen items-center justify-center bg-[#09090B] text-white">
+        <span className="animate-pulse text-xl font-semibold tracking-tight text-white">
+          xflow
+        </span>
+      </div>
+    );
+  }
+
+  if (needsAuthGate) {
+    return <SignedOutGate />;
+  }
 
   const transitionClass =
     slideDir === 'right'
@@ -131,13 +154,14 @@ const AppShell: React.FC = () => {
           {activePage === 'details' && (
             <DetailsPage onOpenNewBlock={openNewBlock} onEditBlock={openEditBlock} />
           )}
-          {activePage === 'earnings' && (
-            <EarningsPage onOpenSettings={(section) => navigateTo('settings', section)} />
-          )}
+          {activePage === 'earnings' && <EarningsPage />}
           {activePage === 'settings' && (
             <SettingsPage
               initialSection={settingsSection}
               onBack={() => navigateTo('dashboard')}
+              onOpenRecurringForProject={(projectId) =>
+                openNewBlock({ projectId, recurring: true })
+              }
             />
           )}
         </div>
@@ -176,6 +200,9 @@ const AppShell: React.FC = () => {
         editingBlock={editingBlock}
         defaultDate={modalDefaults.date}
         defaultStartHour={modalDefaults.startHour}
+        defaultEndHour={modalDefaults.endHour}
+        defaultProjectId={modalDefaults.projectId}
+        defaultRecurring={modalDefaults.recurring}
       />
 
       <CalendarConfirmModal />
